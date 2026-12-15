@@ -25,6 +25,13 @@ const (
 	NoiseHigh    = "high"
 )
 
+// Smoothing levels for shaky hardware (see serialio.Smoother).
+const (
+	SmoothOff    = "off"
+	SmoothLight  = "light"
+	SmoothStrong = "strong"
+)
+
 // Limits that keep a damaged or hostile config file from exhausting memory.
 const (
 	MaxSliders          = 32
@@ -51,6 +58,8 @@ type Config struct {
 	Invert bool `json:"invert"`
 	// NoiseReduction is one of NoiseLow, NoiseDefault or NoiseHigh.
 	NoiseReduction string `json:"noise_reduction"`
+	// Smoothing is one of SmoothOff, SmoothLight or SmoothStrong.
+	Smoothing string `json:"smoothing"`
 	// Sliders maps slider index to the audio targets it controls.
 	Sliders [][]string `json:"sliders"`
 	// CloseToTray hides the window instead of quitting when it is closed.
@@ -71,6 +80,7 @@ func Default() Config {
 		Baud:           9600,
 		AutoConnect:    true,
 		NoiseReduction: NoiseDefault,
+		Smoothing:      SmoothLight,
 		Sliders:        defaultSliders(),
 		// Many Linux desktops (e.g. stock GNOME) have no tray area, and a
 		// hidden window would then be unreachable, so this is Windows-only by default.
@@ -98,6 +108,11 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("noise_reduction must be %q, %q or %q", NoiseLow, NoiseDefault, NoiseHigh)
 	}
+	switch c.Smoothing {
+	case SmoothOff, SmoothLight, SmoothStrong:
+	default:
+		return fmt.Errorf("smoothing must be %q, %q or %q", SmoothOff, SmoothLight, SmoothStrong)
+	}
 	if len(c.Sliders) > MaxSliders {
 		return fmt.Errorf("at most %d sliders are supported", MaxSliders)
 	}
@@ -122,6 +137,9 @@ func (c *Config) Normalize() {
 	}
 	if c.NoiseReduction == "" {
 		c.NoiseReduction = NoiseDefault
+	}
+	if c.Smoothing == "" {
+		c.Smoothing = SmoothLight
 	}
 }
 

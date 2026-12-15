@@ -25,6 +25,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	in.Baud = 115200
 	in.Invert = true
 	in.NoiseReduction = NoiseHigh
+	in.Smoothing = SmoothStrong
 	in.Sliders = [][]string{{"master", " Master ", ""}, {"spotify.exe", "chrome.exe"}}
 
 	if err := Save(path, in); err != nil {
@@ -34,7 +35,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if out.Port != "COM7" || out.Baud != 115200 || !out.Invert || out.NoiseReduction != NoiseHigh {
+	if out.Port != "COM7" || out.Baud != 115200 || !out.Invert || out.NoiseReduction != NoiseHigh || out.Smoothing != SmoothStrong {
 		t.Fatalf("fields not preserved: %+v", out)
 	}
 	if got := strings.Join(out.Sliders[0], ","); got != "master" {
@@ -57,10 +58,11 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 
 func TestLoadRejectsBadValues(t *testing.T) {
 	cases := map[string]string{
-		"bad json":  `{"baud":`,
-		"bad baud":  `{"baud": 1}`,
-		"bad noise": `{"baud": 9600, "noise_reduction": "extreme"}`,
-		"too many":  `{"baud": 9600, "sliders": [` + strings.Repeat(`[],`, MaxSliders) + `[]]}`,
+		"bad json":   `{"baud":`,
+		"bad baud":   `{"baud": 1}`,
+		"bad noise":  `{"baud": 9600, "noise_reduction": "extreme"}`,
+		"bad smooth": `{"baud": 9600, "smoothing": "max"}`,
+		"too many":   `{"baud": 9600, "sliders": [` + strings.Repeat(`[],`, MaxSliders) + `[]]}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -103,5 +105,19 @@ func TestCloneIsDeep(t *testing.T) {
 	b.Sliders[0][0] = "changed"
 	if a.Sliders[0][0] == "changed" {
 		t.Fatal("Clone shares slider slices")
+	}
+}
+
+func TestOlderFileWithoutSmoothingGetsDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(path, []byte(`{"port":"COM3","baud":9600}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Smoothing != SmoothLight {
+		t.Fatalf("smoothing = %q", cfg.Smoothing)
 	}
 }

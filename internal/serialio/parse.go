@@ -79,43 +79,100 @@ func Threshold(level string) float64 {
 type Move struct {
 	Slider int
 	Value  float32 // 0.00 .. 1.00, two decimals of precision
+	// Initial is set for the report sent after connecting, a change in the
+	// number of sliders, or Reset; it does not mean the slider was touched.
+	Initial bool
 }
 
-// Filter turns raw readings into Moves, suppressing jitter.
-// It is not safe for concurrent use.
+// Filter turns raw readings into Moves: it smooths them (see Smoother),
+// then suppresses changes smaller than Threshold. It is not safe for
+// concurrent use.
 type Filter struct {
 	Invert    bool
 	Threshold float64
+	Smoothing string // SmoothOff, SmoothLight or SmoothStrong
 
-	last []float32
+	smoother *Smoother
+	smoothed []int
+	last     []float32
+	prev     []int  // previous smoothed reading per slider
+	stable   []int  // how many readings in a row it has been unchanged
+	chasing  []bool // a real move happened and has not settled yet
 }
 
-// Reset forgets the previous positions so the next reading reports every slider.
+// settleReadings is how many identical readings in a row (~80 ms) make a
+// value count as settled. After a real move, the settled value is applied
+// exactly even if it is within Threshold of the current volume; without
+// this, a slider that glides to its new position (as smoothing makes it do)
+// would stop slightly short. A slider that was not moved is never chased, so
+// noise on a resting slider cannot cause changes this way.
+const settleReadings = 8
+
+// Reset forgets the applied positions so the next reading reports every
+// slider again (e.g. after the mapping changed). Smoothing history is kept.
 func (f *Filter) Reset() { f.last = nil }
+
+// ResetAll also forgets the smoothing history (e.g. after reconnecting).
+func (f *Filter) ResetAll() {
+	f.last = nil
+	if f.smoother != nil {
+		f.smoother.Reset()
+	}
+}
 
 // Levels returns a copy of the last applied value of every slider.
 func (f *Filter) Levels() []float32 { return append([]float32(nil), f.last...) }
 
+// Smoothed returns a copy of the last smoothed readings (0..1023).
+func (f *Filter) Smoothed() []int { return append([]int(nil), f.smoothed...) }
+
 // Process returns the sliders that moved since the last applied value.
 func (f *Filter) Process(raw []int) []Move {
+	if f.smoother == nil || f.smoother.Level() != f.Smoothing {
+		f.smoother = NewSmoother(f.Smoothing)
+	}
+	f.smoothed = append(f.smoothed[:0], f.smoother.Process(raw)...)
+
+	initial := false
 	if len(raw) != len(f.last) {
 		// slider count changed (or first reading): report everything
+		initial = true
 		f.last = make([]float32, len(raw))
 		for i := range f.last {
 			f.last[i] = -1
 		}
 	}
+	if len(raw) != len(f.prev) {
+		f.prev = make([]int, len(raw))
+		f.stable = make([]int, len(raw))
+		f.chasing = make([]bool, len(raw))
+	}
 
 	var moves []Move
-	for i, r := range raw {
+	for i, r := range f.smoothed {
+		if r == f.prev[i] {
+			f.stable[i]++
+		} else {
+			f.prev[i], f.stable[i] = r, 0
+		}
 		v := normalize(r)
 		if f.Invert {
 			v = round2(1 - v)
 		}
-		if significant(f.last[i], v, f.Threshold) {
-			f.last[i] = v
-			moves = append(moves, Move{Slider: i, Value: v})
+		settled := f.stable[i] >= settleReadings
+		switch {
+		case significant(f.last[i], v, f.Threshold):
+			f.chasing[i] = !initial && !settled
+		case f.chasing[i] && settled:
+			f.chasing[i] = false
+			if v == f.last[i] {
+				continue
+			}
+		default:
+			continue
 		}
+		f.last[i] = v
+		moves = append(moves, Move{Slider: i, Value: v, Initial: initial})
 	}
 	return moves
 }

@@ -61,6 +61,13 @@ func OpenPort(port string, baud int) (io.ReadCloser, error) {
 	return p, nil
 }
 
+// IsBusy reports whether err means another program has the port open
+// (often the Arduino IDE's serial monitor, or a second copy of this app).
+func IsBusy(err error) bool {
+	var pe *serial.PortError
+	return errors.As(err, &pe) && pe.Code() == serial.PortBusy
+}
+
 // Ports lists the serial ports present on this machine, sorted by name.
 func Ports() ([]string, error) {
 	ports, err := serial.GetPortsList()

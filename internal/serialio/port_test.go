@@ -119,3 +119,12 @@ func TestRunnerRetriesAfterOpenFailure(t *testing.T) {
 		t.Fatal("no value after retries")
 	}
 }
+
+func TestIsBusy(t *testing.T) {
+	if IsBusy(errors.New("x")) || IsBusy(nil) {
+		t.Fatal("non-busy error reported as busy")
+	}
+	if _, err := OpenPort("/nonexistent-port", 9600); IsBusy(err) {
+		t.Fatal("missing port reported as busy")
+	}
+}

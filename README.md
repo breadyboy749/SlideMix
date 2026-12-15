@@ -16,6 +16,12 @@ unchanged.
   (system sounds) and `@current` (the app in focus).
 - Pick targets from a list of apps that are currently playing sound.
 - Live level meter for every slider.
+- **Identify sliders**: a live view of every input on the serial port. Move a
+  slider and its row lights up, so you know which number to map. It also
+  measures how noisy each slider is and recommends a smoothing level.
+- **Smoothing** for shaky hardware (Off / Light / Strong): ignores sudden
+  spikes, evens out wobble, and lets worn sliders that never quite reach the
+  ends still hit 0% and 100%.
 - Reconnects automatically when the board is unplugged and plugged back in.
 - Noise filter for jittery potentiometers, and an invert option.
 - Settings are saved automatically.
@@ -67,6 +73,27 @@ The board sends one line per reading, values 0–1023 separated by `|`:
 3. Type what each slider controls, or click **Choose** to pick from the apps
    that are playing sound right now. Several targets can share a slider
    (`chrome.exe, discord.exe`).
+
+Not sure which physical slider is which? Click **Identify sliders**. The
+window shows the raw line from the board (e.g. `1023|512|0`) and one row per
+input; move one slider at a time and watch which row lights up.
+
+### Shaky or jumpy sliders
+
+Cheap potentiometers, loose wires and long cables make readings wobble or
+jump, which makes the volume flicker. Two options in **Options** help:
+
+| Setting | What it does | Delay |
+| --- | --- | --- |
+| Smoothing: Off | Uses every reading as-is | none |
+| Smoothing: Light (default) | Ignores 1–2 reading spikes, evens out small wobble, snaps near-0/near-max to the ends | ~40 ms |
+| Smoothing: Strong | Ignores bursts of up to 3 bad readings, calms heavy wobble | ~100 ms |
+| Noise filter: Low/Default/High | How far a slider must move (1.5%/2.5%/3.5%) before the volume changes | none |
+
+The **Identify sliders** window measures each slider's noise while it is at
+rest (e.g. "noisy ±19 → ±3" means ±19 raw and ±3 after smoothing) and offers a
+one-click fix. If a slider is still noisy with Strong smoothing, check the
+wiring: a loose ground connection is the usual cause.
 
 Settings and logs live in `%AppData%\SlideMix` (Windows) or `~/.config/slidemix`
 (Linux); the **Settings & logs folder** button opens it. Start with

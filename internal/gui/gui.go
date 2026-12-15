@@ -70,9 +70,12 @@ type ui struct {
 	trayConnect *fyne.MenuItem
 	trayMenu    *fyne.Menu
 	lastState   serialio.State
+	smoothRadio *widget.RadioGroup
+	monitor     *monitorWindow // nil when closed
 }
 
 type sliderRow struct {
+	label  *widget.Label
 	bar    *widget.ProgressBar
 	entry  *widget.Entry
 	object fyne.CanvasObject
@@ -116,6 +119,7 @@ func Run(opts Options) {
 
 	u.eng.OnStatus = func(s serialio.Status) { fyne.Do(func() { u.showStatus(s) }) }
 	u.eng.OnLevels = func(l []float32) { fyne.Do(func() { u.showLevels(l) }) }
+	u.eng.OnInputs = func(in serialio.Inputs) { fyne.Do(func() { u.showInputs(in) }) }
 
 	// Quit cleanly (saving pending edits) on Ctrl+C, logout or shutdown.
 	sigs := make(chan os.Signal, 1)
@@ -227,6 +231,7 @@ func (u *ui) slidersCard() fyne.CanvasObject {
 		}
 	})
 	remove := widget.NewButtonWithIcon("Remove last", theme.ContentRemoveIcon(), u.removeLastRow)
+	identify := widget.NewButtonWithIcon("Identify sliders", theme.SearchIcon(), u.openMonitor)
 	specials := "master (main output), mic (default microphone), "
 	if runtime.GOOS == "windows" {
 		specials += "system (system sounds), @current (the app in focus), "
@@ -236,7 +241,7 @@ func (u *ui) slidersCard() fyne.CanvasObject {
 	help.Wrapping = fyne.TextWrapWord
 
 	return widget.NewCard("Sliders", "What each physical slider controls",
-		container.NewVBox(u.sliderBox, container.NewHBox(add, remove), help))
+		container.NewVBox(u.sliderBox, container.NewHBox(add, remove, layout.NewSpacer(), identify), help))
 }
 
 func (u *ui) newRow(i int) *sliderRow {
@@ -254,11 +259,12 @@ func (u *ui) newRow(i int) *sliderRow {
 	}
 
 	choose := widget.NewButtonWithIcon("Choose", theme.ListIcon(), func() { u.chooseTargets(i) })
-	label := widget.NewLabelWithStyle(strconv.Itoa(i+1), fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
-	label.SizeName = theme.SizeNameSubHeadingText
+	r.label = widget.NewLabelWithStyle(strconv.Itoa(i+1), fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
+	r.label.SizeName = theme.SizeNameSubHeadingText
+	labelBox := container.NewGridWrap(fyne.NewSize(36, r.label.MinSize().Height), r.label)
 
 	barBox := container.NewGridWrap(fyne.NewSize(110, r.bar.MinSize().Height), r.bar)
-	r.object = container.NewBorder(nil, nil, container.NewHBox(label, barBox), choose, r.entry)
+	r.object = container.NewBorder(nil, nil, container.NewHBox(labelBox, barBox), choose, r.entry)
 	return r
 }
 
@@ -305,17 +311,33 @@ func (u *ui) optionsCard() fyne.CanvasObject {
 		}
 	}
 
+	smoothLabels := map[string]string{"Off": config.SmoothOff, "Light": config.SmoothLight, "Strong": config.SmoothStrong}
+	u.smoothRadio = widget.NewRadioGroup([]string{"Off", "Light", "Strong"}, func(s string) {
+		if v, ok := smoothLabels[s]; ok && v != u.cfg.Smoothing {
+			u.cfg.Smoothing = v
+			u.changed()
+		}
+	})
+	u.smoothRadio.Horizontal = true
+	u.smoothRadio.Required = true
+	for label, v := range smoothLabels {
+		if v == u.cfg.Smoothing {
+			u.smoothRadio.SetSelected(label)
+		}
+	}
+	smoothHelp := widget.NewLabel("Smoothing steadies shaky or jumpy sliders: it ignores sudden spikes, " +
+		"evens out wobble and lets worn sliders reach 0% and 100%. Strong is steadiest but reacts a " +
+		"little slower. Noise filter sets how far a slider must move before the volume changes. " +
+		"Use Identify sliders to measure how noisy yours are.")
+	smoothHelp.Wrapping = fyne.TextWrapWord
+
 	startHidden := widget.NewCheck("Start hidden in the tray", func(b bool) {
 		u.cfg.StartHidden = b
 		u.changed()
 	})
 	startHidden.SetChecked(u.cfg.StartHidden)
 
-	trayText := "Keep running in the tray when the window is closed"
-	if runtime.GOOS == "linux" {
-		trayText += " (needs a desktop with a tray area)"
-	}
-	toTray := widget.NewCheck(trayText, func(b bool) {
+	toTray := widget.NewCheck("Keep running in the tray when the window is closed", func(b bool) {
 		u.cfg.CloseToTray = b
 		if b {
 			startHidden.Enable()
@@ -333,9 +355,19 @@ func (u *ui) optionsCard() fyne.CanvasObject {
 		startHidden.Disable()
 	}
 
-	form := widget.NewForm(widget.NewFormItem("Noise filter", noise))
+	form := widget.NewForm(
+		widget.NewFormItem("Smoothing", u.smoothRadio),
+		widget.NewFormItem("Noise filter", noise),
+	)
+	trayBox := container.NewVBox(toTray)
+	if runtime.GOOS == "linux" {
+		note := widget.NewLabel("Needs a desktop with a tray area; stock GNOME has none.")
+		note.Wrapping = fyne.TextWrapWord
+		note.Importance = widget.LowImportance
+		trayBox.Add(note)
+	}
 	return widget.NewCard("Options", "",
-		container.NewVBox(invert, form, toTray, startHidden))
+		container.NewVBox(invert, form, smoothHelp, trayBox, startHidden))
 }
 
 func (u *ui) footer() fyne.CanvasObject {
@@ -461,6 +493,9 @@ func (u *ui) showStatus(s serialio.Status) {
 		serialio.Connected:    "Connected to " + s.Port,
 		serialio.Retrying:     s.Port + " unavailable, retrying…",
 	}[s.State]
+	if s.State == serialio.Retrying && serialio.IsBusy(s.Err) {
+		text = s.Port + " is in use by another program (e.g. the Arduino IDE serial monitor), retrying…"
+	}
 	u.statusText.SetText(text)
 	u.statusDot.FillColor = statusColor(s.State)
 	u.statusDot.Refresh()
@@ -496,6 +531,36 @@ func (u *ui) showLevels(levels []float32) {
 	for i, v := range levels {
 		if i < len(u.rows) && v >= 0 {
 			u.rows[i].bar.SetValue(float64(v))
+		}
+	}
+}
+
+// showInputs highlights the rows of sliders being moved and feeds the monitor.
+func (u *ui) showInputs(in serialio.Inputs) {
+	if len(in.Inputs) > len(u.rows) {
+		u.ensureRows(len(in.Inputs))
+	}
+	for i, r := range u.rows {
+		moving := i < len(in.Inputs) && in.Inputs[i].Moving
+		want := widget.MediumImportance
+		if moving {
+			want = widget.HighImportance
+		}
+		if r.label.Importance != want {
+			r.label.Importance = want
+			r.label.Refresh()
+		}
+	}
+	if u.monitor != nil {
+		u.monitor.show(in, u.cfg.Smoothing)
+	}
+}
+
+// setSmoothing changes the smoothing level (used by the monitor's advice button).
+func (u *ui) setSmoothing(level string) {
+	for label, v := range map[string]string{"Off": config.SmoothOff, "Light": config.SmoothLight, "Strong": config.SmoothStrong} {
+		if v == level {
+			u.smoothRadio.SetSelected(label) // calls OnChanged, which saves
 		}
 	}
 }

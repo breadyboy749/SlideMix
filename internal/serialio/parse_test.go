@@ -66,7 +66,7 @@ func FuzzParseLine(f *testing.F) {
 func TestFilterFirstReadingReportsAll(t *testing.T) {
 	f := Filter{Threshold: Threshold("default")}
 	moves := f.Process([]int{0, 512, 1023})
-	want := []Move{{0, 0}, {1, 0.5}, {2, 1}}
+	want := []Move{{0, 0, true}, {1, 0.5, true}, {2, 1, true}}
 	if !reflect.DeepEqual(moves, want) {
 		t.Fatalf("got %v want %v", moves, want)
 	}

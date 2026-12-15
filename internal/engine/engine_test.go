@@ -52,12 +52,20 @@ func TestEndToEnd(t *testing.T) {
 	cfg := config.Default()
 	cfg.Port = "fake"
 	cfg.Sliders = [][]string{{"player.exe"}}
+	cfg.Smoothing = config.SmoothOff // single lines must take effect immediately here
 
 	e := New(log, cfg, m, runner)
 	levels := make(chan []float32, 16)
 	statuses := make(chan serialio.State, 16)
+	inputs := make(chan serialio.Inputs, 64)
 	e.OnLevels = func(l []float32) { levels <- l }
 	e.OnStatus = func(s serialio.Status) { statuses <- s.State }
+	e.OnInputs = func(in serialio.Inputs) {
+		select {
+		case inputs <- in:
+		default:
+		}
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -77,10 +85,40 @@ func TestEndToEnd(t *testing.T) {
 	}
 	waitFor(t, func() bool { return app.get() == 0.5 })
 
+	select {
+	case in := <-inputs:
+		if in.Line != "512" || len(in.Inputs) != 1 || in.Inputs[0].Raw != 512 {
+			t.Fatalf("inputs = %+v", in)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no live input reported")
+	}
+
 	// Inverting re-applies the current position through the new setting.
 	cfg.Invert = true
 	e.Apply(cfg)
 	io.WriteString(pw, "256\r\n")
+	waitFor(t, func() bool { return app.get() == 0.75 })
+
+	// With smoothing, a one-line spike is ignored but a held position is applied.
+	cfg.Invert = false
+	cfg.Smoothing = config.SmoothLight
+	e.Apply(cfg)
+	for i := 0; i < 10; i++ {
+		io.WriteString(pw, "256\r\n")
+	}
+	waitFor(t, func() bool { return app.get() == 0.25 })
+	io.WriteString(pw, "1000\r\n") // spike
+	for i := 0; i < 10; i++ {
+		io.WriteString(pw, "256\r\n")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if v := app.get(); v != 0.25 {
+		t.Fatalf("spike reached the volume: %v", v)
+	}
+	for i := 0; i < 30; i++ {
+		io.WriteString(pw, "768\r\n")
+	}
 	waitFor(t, func() bool { return app.get() == 0.75 })
 
 	e.Disconnect()
