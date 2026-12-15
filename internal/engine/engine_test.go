@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -152,4 +153,106 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// talker sends slider lines until closed.
+type talker struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newTalker() *talker { return &talker{closed: make(chan struct{})} }
+func (p *talker) Read(b []byte) (int, error) {
+	select {
+	case <-p.closed:
+		return 0, io.EOF
+	case <-time.After(5 * time.Millisecond):
+		return copy(b, "512\r\n"), nil
+	}
+}
+func (p *talker) Close() error { p.once.Do(func() { close(p.closed) }); return nil }
+
+// hung never returns from Read, even after Close (a wedged driver).
+type hung struct{}
+
+func (hung) Read([]byte) (int, error) { select {} }
+func (hung) Close() error             { return nil }
+
+func quietMixer(log *slog.Logger) *mixer.Mixer {
+	return &mixer.Mixer{NewBackend: func() (audio.Backend, error) { return &backend{}, nil }, Log: log}
+}
+
+func TestEngineAdoptsNewPort(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	runner := serialio.Runner{
+		Open: func(name string, _ int) (io.ReadCloser, error) {
+			if name == "COM5" {
+				return newTalker(), nil
+			}
+			return nil, os.ErrNotExist
+		},
+		List: func() ([]serialio.PortInfo, error) {
+			return []serialio.PortInfo{{Name: "COM5", USB: true, Detailed: true}}, nil
+		},
+		RetryDelay: 10 * time.Millisecond,
+		ProbeTime:  time.Second,
+	}
+	cfg := config.Default()
+	cfg.Port = "COM3"
+	cfg.AutoDetect = true
+	e := New(log, cfg, quietMixer(log), runner)
+	changed := make(chan string, 4)
+	e.OnStatus = func(s serialio.Status) {
+		if s.PortChanged {
+			changed <- s.Port
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.Start(ctx)
+	defer e.Disconnect()
+
+	select {
+	case p := <-changed:
+		if p != "COM5" {
+			t.Fatalf("changed to %q", p)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("board on COM5 not found")
+	}
+	if got := e.Config().Port; got != "COM5" {
+		t.Fatalf("engine config port = %q, want COM5", got)
+	}
+}
+
+func TestEngineAfterWedge(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	runner := serialio.Runner{
+		Open:         func(string, int) (io.ReadCloser, error) { return hung{}, nil },
+		List:         func() ([]serialio.PortInfo, error) { return nil, nil },
+		StallTimeout: 100 * time.Millisecond,
+		CloseTimeout: 100 * time.Millisecond,
+	}
+	cfg := config.Default()
+	cfg.Port = "COM3"
+	e := New(log, cfg, quietMixer(log), runner)
+	states := make(chan serialio.State, 16)
+	e.OnStatus = func(s serialio.Status) { states <- s.State }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.Start(ctx)
+
+	waitState(t, states, serialio.Wedged)
+	waitFor(t, func() bool { return !e.Connected() })
+
+	// Disconnect must not hang and Connect must work again.
+	done := make(chan struct{})
+	go func() { e.Disconnect(); e.Connect(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Disconnect/Connect hung after a wedge")
+	}
+	waitState(t, states, serialio.Connecting)
+	e.Disconnect()
 }

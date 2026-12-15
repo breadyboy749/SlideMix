@@ -130,11 +130,28 @@ func (e *Engine) Connect() {
 	e.filter.ResetAll()
 	e.monitor.Reset()
 	port, baud := e.cfg.Port, e.cfg.Baud
+	runner := e.runner
+	runner.AutoDetect = e.cfg.AutoDetect
 
 	go func() {
 		defer close(done)
-		e.runner.Run(ctx, port, baud, e.handleValues, e.handleStatus)
+		runner.Run(ctx, port, baud, e.handleValues, e.handleStatus)
+		// Run also returns on its own when the driver wedges: forget this
+		// connection so Connected() is accurate and Connect() works again.
+		e.mu.Lock()
+		if e.serialDone == done {
+			e.stopSerial, e.serialDone = nil, nil
+		}
+		e.mu.Unlock()
+		cancel()
 	}()
+}
+
+// Reconnect drops the current connection and starts a fresh one right away
+// (for "Try again now").
+func (e *Engine) Reconnect() {
+	e.Disconnect()
+	e.Connect()
 }
 
 // Disconnect closes the port and waits until reading has stopped.
@@ -183,6 +200,13 @@ func (e *Engine) handleValues(raw []int) {
 }
 
 func (e *Engine) handleStatus(s serialio.Status) {
+	if s.PortChanged {
+		// The board moved (e.g. COM3 -> COM5): adopt the new port so a
+		// later Apply with the GUI's updated config does not reconnect.
+		e.mu.Lock()
+		e.cfg.Port = s.Port
+		e.mu.Unlock()
+	}
 	if e.OnStatus != nil {
 		e.OnStatus(s)
 	}

@@ -14,6 +14,7 @@ import (
 	"slidemix/internal/engine"
 	"slidemix/internal/gui"
 	"slidemix/internal/logging"
+	"slidemix/internal/restart"
 	"slidemix/internal/serialio"
 	"slidemix/internal/version"
 )
@@ -64,13 +65,22 @@ func run(verbose bool) error {
 	}
 
 	eng := engine.New(log, cfg, nil, serialio.Runner{})
-	gui.Run(gui.Options{
+	relaunch, automatic := gui.Run(gui.Options{
 		Log:        log,
 		Engine:     eng,
 		ConfigPath: path,
 		ConfigDir:  dir,
 		LoadError:  loadErr,
 	})
+	// Settings are saved and the port released (or abandoned, if the
+	// driver hung) by now; start the new copy last.
+	if relaunch {
+		log.Info("restarting", "automatic", automatic)
+		if err := restart.Relaunch(automatic); err != nil {
+			log.Error("restart failed", "error", err)
+			return err
+		}
+	}
 	log.Info("stopped")
 	return nil
 }

@@ -54,6 +54,9 @@ type Config struct {
 	Baud int `json:"baud"`
 	// AutoConnect connects to Port on start-up and reconnects after unplugging.
 	AutoConnect bool `json:"auto_connect"`
+	// AutoDetect looks for the board on other USB serial ports when Port is
+	// missing or silent (e.g. it came back as COM5 instead of COM3).
+	AutoDetect bool `json:"auto_detect"`
 	// Invert flips slider direction (top = 0%).
 	Invert bool `json:"invert"`
 	// NoiseReduction is one of NoiseLow, NoiseDefault or NoiseHigh.
@@ -79,6 +82,7 @@ func Default() Config {
 		Port:           port,
 		Baud:           9600,
 		AutoConnect:    true,
+		AutoDetect:     true,
 		NoiseReduction: NoiseDefault,
 		Smoothing:      SmoothLight,
 		Sliders:        defaultSliders(),

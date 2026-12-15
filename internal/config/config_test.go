@@ -120,4 +120,7 @@ func TestOlderFileWithoutSmoothingGetsDefault(t *testing.T) {
 	if cfg.Smoothing != SmoothLight {
 		t.Fatalf("smoothing = %q", cfg.Smoothing)
 	}
+	if !cfg.AutoDetect {
+		t.Fatal("auto_detect should default to on for older files")
+	}
 }

@@ -3,6 +3,7 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image/color"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 	"slidemix/internal/config"
 	"slidemix/internal/engine"
 	"slidemix/internal/mixer"
+	"slidemix/internal/restart"
 	"slidemix/internal/serialio"
 	"slidemix/internal/version"
 )
@@ -72,6 +74,13 @@ type ui struct {
 	lastState   serialio.State
 	smoothRadio *widget.RadioGroup
 	monitor     *monitorWindow // nil when closed
+
+	banner     *widget.Card // "replug your board" instructions
+	bannerText *widget.Label
+	waiting    bool // the board is missing and the user was asked to replug it
+	restart    bool // relaunch after quitting
+	// restartAutomatic marks a restart SlideMix decided on (rate-limited).
+	restartAutomatic bool
 }
 
 type sliderRow struct {
@@ -81,8 +90,10 @@ type sliderRow struct {
 	object fyne.CanvasObject
 }
 
-// Run builds the interface and blocks until the user quits.
-func Run(opts Options) {
+// Run builds the interface and blocks until the user quits. If SlideMix
+// should be relaunched, restart is true (the caller does that after
+// cleanup); automatic marks restarts that count towards the limit.
+func Run(opts Options) (relaunch, automatic bool) {
 	a := app.NewWithID(appID)
 	a.Settings().SetTheme(appTheme{theme.DefaultTheme()})
 	icon := fyne.NewStaticResource("icon.png", assets.Icon)
@@ -151,6 +162,7 @@ func Run(opts Options) {
 	} else {
 		u.win.ShowAndRun()
 	}
+	return u.restart, u.restartAutomatic
 }
 
 // ---------------------------------------------------------------- layout
@@ -167,8 +179,21 @@ func (u *ui) build() fyne.CanvasObject {
 	status := container.NewBorder(nil, nil, container.NewCenter(dot), nil, u.statusText)
 	header := container.NewBorder(nil, nil, title, nil, container.NewPadded(status))
 
+	u.bannerText = widget.NewLabel("")
+	u.bannerText.Wrapping = fyne.TextWrapWord
+	retry := widget.NewButtonWithIcon("Try again now", theme.ViewRefreshIcon(), func() {
+		u.eng.Apply(u.cfg.Clone())
+		u.eng.Reconnect()
+	})
+	retry.Importance = widget.HighImportance
+	u.banner = widget.NewCard("", "", container.NewBorder(nil, nil,
+		widget.NewIcon(theme.WarningIcon()), nil,
+		container.NewVBox(u.bannerText, container.NewHBox(retry))))
+	u.banner.Hide()
+
 	content := container.NewVBox(
 		header,
+		u.banner,
 		u.connectionCard(),
 		u.slidersCard(),
 		u.optionsCard(),
@@ -213,12 +238,18 @@ func (u *ui) connectionCard() fyne.CanvasObject {
 	})
 	auto.SetChecked(u.cfg.AutoConnect)
 
+	detect := widget.NewCheck("Find the board automatically if its port changes", func(b bool) {
+		u.cfg.AutoDetect = b
+		u.changed()
+	})
+	detect.SetChecked(u.cfg.AutoDetect)
+
 	form := widget.NewForm(
 		widget.NewFormItem("Port", container.NewBorder(nil, nil, nil, refresh, u.portEntry)),
 		widget.NewFormItem("Speed", u.baudSelect),
 	)
 	return widget.NewCard("Connection", "The board's serial port and speed (must match the sketch)",
-		container.NewVBox(form, auto, u.connectBtn))
+		container.NewVBox(form, auto, detect, u.connectBtn))
 }
 
 func (u *ui) slidersCard() fyne.CanvasObject {
@@ -383,7 +414,9 @@ func (u *ui) footer() fyne.CanvasObject {
 		}
 	})
 	open.Importance = widget.LowImportance
-	return container.NewHBox(ver, layout.NewSpacer(), open)
+	restartBtn := widget.NewButtonWithIcon("Restart SlideMix", theme.ViewRefreshIcon(), func() { u.relaunch(false) })
+	restartBtn.Importance = widget.LowImportance
+	return container.NewHBox(ver, layout.NewSpacer(), restartBtn, open)
 }
 
 func (u *ui) setupTray(icon fyne.Resource) {
@@ -392,7 +425,8 @@ func (u *ui) setupTray(icon fyne.Resource) {
 		u.win.RequestFocus()
 	})
 	u.trayConnect = fyne.NewMenuItem("Connect", u.toggleConnection)
-	u.trayMenu = fyne.NewMenu("SlideMix", show, u.trayConnect)
+	restartItem := fyne.NewMenuItem("Restart SlideMix", func() { u.relaunch(false) })
+	u.trayMenu = fyne.NewMenu("SlideMix", show, u.trayConnect, restartItem)
 	u.tray.SetSystemTrayMenu(u.trayMenu)
 	u.tray.SetSystemTrayIcon(icon)
 	u.tray.SetSystemTrayWindow(u.win)
@@ -487,17 +521,52 @@ func (u *ui) showChooser(i int, sessionKeys []string) {
 }
 
 func (u *ui) showStatus(s serialio.Status) {
-	text := map[serialio.State]string{
-		serialio.Disconnected: "Not connected",
-		serialio.Connecting:   "Connecting to " + s.Port + "…",
-		serialio.Connected:    "Connected to " + s.Port,
-		serialio.Retrying:     s.Port + " unavailable, retrying…",
-	}[s.State]
-	if s.State == serialio.Retrying && serialio.IsBusy(s.Err) {
-		text = s.Port + " is in use by another program (e.g. the Arduino IDE serial monitor), retrying…"
+	if s.State == serialio.Wedged {
+		u.handleWedged(s)
+		return
+	}
+
+	if s.PortChanged {
+		// The board came back on another port: remember it.
+		u.cfg.Port = s.Port
+		u.portEntry.SetText(s.Port) // also queues a save
+		u.refreshPorts()
+	}
+
+	switch s.State {
+	case serialio.WaitingForBoard:
+		if !u.waiting {
+			u.waiting = true
+			u.app.SendNotification(fyne.NewNotification("SlideMix: slider board not found",
+				"Unplug the board and plug it back in. SlideMix will reconnect automatically."))
+		}
+		u.showBanner(s)
+	case serialio.Connected:
+		if u.waiting {
+			msg := "Your slider board is connected again."
+			if s.PortChanged {
+				msg = "Your slider board is connected again on " + s.Port + "."
+			}
+			u.app.SendNotification(fyne.NewNotification("SlideMix: reconnected", msg))
+		}
+		u.waiting = false
+		u.banner.Hide()
+	case serialio.Disconnected:
+		u.waiting = false
+		u.banner.Hide()
+	}
+
+	// While waiting for a replug, keep the instructions up instead of
+	// flashing "Connecting…" for every attempt in the background.
+	text := statusText(s)
+	if u.waiting && s.State != serialio.Connected {
+		text = "Waiting for the board – unplug it and plug it back in"
 	}
 	u.statusText.SetText(text)
 	u.statusDot.FillColor = statusColor(s.State)
+	if u.waiting {
+		u.statusDot.FillColor = statusColor(serialio.WaitingForBoard)
+	}
 	u.statusDot.Refresh()
 
 	active := s.State != serialio.Disconnected
@@ -515,13 +584,80 @@ func (u *ui) showStatus(s serialio.Status) {
 		u.trayConnect.Label = u.connectBtn.Text
 		u.trayMenu.Refresh()
 	}
+	u.lastState = s.State
+}
 
-	if u.lastState == serialio.Connected && s.State == serialio.Retrying {
-		u.app.SendNotification(fyne.NewNotification("SlideMix", "Lost connection to "+s.Port+". Retrying…"))
+func statusText(s serialio.Status) string {
+	switch s.State {
+	case serialio.Connecting:
+		return "Connecting to " + s.Port + "…"
+	case serialio.Connected:
+		return "Connected to " + s.Port
+	case serialio.Retrying:
+		switch {
+		case serialio.IsBusy(s.Err):
+			return s.Port + " is in use by another program (e.g. the Arduino IDE serial monitor), retrying…"
+		case errors.Is(s.Err, serialio.ErrNoData):
+			return "No slider data from " + s.Port + ", reconnecting…"
+		case errors.Is(s.Err, serialio.ErrNotFound):
+			return s.Port + " not found, retrying…"
+		default:
+			return s.Port + " unavailable, retrying…"
+		}
+	case serialio.WaitingForBoard:
+		return "Waiting for the board – unplug it and plug it back in"
+	default:
+		return "Not connected"
 	}
-	if s.State != serialio.Connecting {
-		u.lastState = s.State
+}
+
+func (u *ui) showBanner(s serialio.Status) {
+	u.banner.SetTitle("Slider board not found")
+	text := "1. Unplug the board's USB cable.\n" +
+		"2. Wait a couple of seconds and plug it back in.\n\n" +
+		"SlideMix notices the board as soon as it is plugged in and reconnects by itself"
+	if u.cfg.AutoDetect {
+		text += ", even if it comes back on a different port"
 	}
+	text += "."
+	switch {
+	case serialio.IsBusy(s.Err):
+		text += "\n\n" + s.Port + " is open in another program. Close the Arduino IDE's serial monitor (or any other serial tool) first."
+	case errors.Is(s.Err, serialio.ErrNoData):
+		text += "\n\nThe port opens but sends no slider data. If replugging does not help, check that Speed matches BAUD_RATE in the sketch."
+	}
+	u.bannerText.SetText(text)
+	u.banner.Show()
+}
+
+// handleWedged restarts SlideMix when the serial driver stopped responding,
+// unless that already happened too often recently.
+func (u *ui) handleWedged(s serialio.Status) {
+	if restart.Allowed(restart.History(), time.Now()) {
+		u.log.Warn("serial driver stopped responding; restarting SlideMix")
+		u.app.SendNotification(fyne.NewNotification("SlideMix is restarting",
+			"The serial connection stopped responding, so SlideMix is restarting to recover."))
+		u.relaunch(true)
+		return
+	}
+	u.log.Error("serial driver stopped responding; automatic restart limit reached")
+	u.statusText.SetText("The serial connection stopped responding")
+	u.statusDot.FillColor = statusColor(serialio.Retrying)
+	u.statusDot.Refresh()
+	u.banner.SetTitle("The serial connection stopped responding")
+	u.bannerText.SetText("SlideMix already restarted itself several times in the last few minutes, so it " +
+		"stopped trying. Unplug the board, plug it back in, then click Restart SlideMix at the bottom " +
+		"of this window (or in the tray menu). If this keeps happening, try another USB port or cable.")
+	u.banner.Show()
+	u.app.SendNotification(fyne.NewNotification("SlideMix needs a restart",
+		"Replug your slider board, then restart SlideMix."))
+}
+
+// relaunch quits and asks main to start a fresh copy of SlideMix.
+func (u *ui) relaunch(automatic bool) {
+	u.restart = true
+	u.restartAutomatic = automatic
+	u.app.Quit()
 }
 
 func (u *ui) showLevels(levels []float32) {
@@ -658,6 +794,8 @@ func statusColor(s serialio.State) color.Color {
 		return color.NRGBA{0x22, 0xc5, 0x5e, 0xff} // green
 	case serialio.Connecting, serialio.Retrying:
 		return color.NRGBA{0xf5, 0x9e, 0x0b, 0xff} // amber
+	case serialio.WaitingForBoard:
+		return color.NRGBA{0xef, 0x44, 0x44, 0xff} // red
 	default:
 		return color.NRGBA{0x9c, 0xa3, 0xaf, 0xff} // grey
 	}

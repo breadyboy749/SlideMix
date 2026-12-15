@@ -22,7 +22,9 @@ unchanged.
 - **Smoothing** for shaky hardware (Off / Light / Strong): ignores sudden
   spikes, evens out wobble, and lets worn sliders that never quite reach the
   ends still hit 0% and 100%.
-- Reconnects automatically when the board is unplugged and plugged back in.
+- **Recovers by itself** when the board is unplugged, hangs, or comes back on
+  a different port (e.g. `COM3` → `COM5`); if it can't, it asks you to replug
+  the board and reconnects the moment you do. See *If the board disconnects*.
 - Noise filter for jittery potentiometers, and an invert option.
 - Settings are saved automatically.
 
@@ -77,6 +79,30 @@ The board sends one line per reading, values 0–1023 separated by `|`:
 Not sure which physical slider is which? Click **Identify sliders**. The
 window shows the raw line from the board (e.g. `1023|512|0`) and one row per
 input; move one slider at a time and watch which row lights up.
+
+### If the board disconnects
+
+SlideMix keeps the connection alive without your help:
+
+1. **Port missing or failing** → it retries every second.
+2. **Port open but silent** for 5 seconds (board hung, wrong speed) → it
+   closes and reopens the connection.
+3. **Board on a different port** (Windows and Linux often give a replugged
+   board a new name) → with *Find the board automatically* on, it listens on
+   the other USB serial ports for slider data, switches to the one that has
+   it and saves the new port. It only reads from ports, never writes.
+4. **Still nothing after ~5 attempts** → a notification and a banner ask you
+   to unplug the board and plug it back in. SlideMix watches for new USB
+   ports and reconnects as soon as one appears (and retries every 15 seconds
+   regardless), then tells you it's connected again.
+5. **Serial driver stops responding** (a rare USB-serial driver fault where
+   the port can't even be closed) → SlideMix restarts itself, since only a
+   fresh process can recover. At most 3 automatic restarts per 10 minutes, so
+   a persistent fault can't cause a restart loop; after that it asks you to
+   replug and restart.
+
+You can also restart SlideMix yourself from the tray menu or the button at the
+bottom of the window.
 
 ### Shaky or jumpy sliders
 
@@ -147,6 +173,7 @@ go test -race ./...
 | `internal/mixer` | Maps sliders to audio sessions; runs all audio calls on one thread |
 | `internal/audio` | WASAPI (Windows) and PulseAudio/PipeWire (Linux) backends |
 | `internal/config` | JSON settings with validation and atomic saves |
+| `internal/restart` | Relaunching SlideMix, with a limit on automatic restarts |
 | `arduino/` | Board sketch |
 | `scripts/build.sh` | Release build for both platforms |
 

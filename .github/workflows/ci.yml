@@ -110,7 +110,7 @@ jobs:
       # Windows, including the WASAPI audio code exercised by these tests.
       - name: go test
         shell: bash
-        run: go test -count=1 ./internal/audio/ ./internal/config/ ./internal/engine/ ./internal/logging/ ./internal/mixer/ ./internal/serialio/
+        run: go test -count=1 ./internal/audio/ ./internal/config/ ./internal/engine/ ./internal/logging/ ./internal/mixer/ ./internal/restart/ ./internal/serialio/
         env:
           CGO_ENABLED: "0"
 
