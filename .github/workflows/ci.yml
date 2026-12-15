@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Format, vet, staticcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cross: "true"
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: go.mod is tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: go vet (Linux)
+        run: go vet ./...
+
+      - name: go vet (Windows)
+        run: go vet ./...
+        env: { GOOS: windows, CGO_ENABLED: "1", CC: x86_64-w64-mingw32-gcc }
+
+      - name: staticcheck (Linux)
+        run: staticcheck ./...
+
+      - name: staticcheck (Windows)
+        run: staticcheck ./...
+        env: { GOOS: windows, CGO_ENABLED: "1", CC: x86_64-w64-mingw32-gcc }
+
+  vulncheck:
+    name: Vulnerability scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cross: "true"
+
+      # govulncheck only reports vulnerabilities in code that is actually
+      # reachable, for both the Linux and the Windows build.
+      - name: govulncheck (Linux)
+        run: govulncheck ./...
+
+      - name: govulncheck (Windows)
+        run: govulncheck ./...
+        env: { GOOS: windows, CGO_ENABLED: "1", CC: x86_64-w64-mingw32-gcc }
+
+  test-linux:
+    name: Test (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      - name: Start a PulseAudio server with virtual devices
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --daemonize=yes --exit-idle-time=-1 -n \
+            --load="module-native-protocol-unix" \
+            --load="module-null-sink sink_name=virtual"
+          for _ in $(seq 1 20); do pactl info >/dev/null 2>&1 && break; sleep 0.5; done
+          echo "PULSE_SERVER=unix:$(pactl info | sed -n 's/^Server String: //p')" >> "$GITHUB_ENV"
+
+      - name: go test
+        run: go test -race -count=1 ./...
+        env:
+          SLIDEMIX_REQUIRE_AUDIO: "1"
+
+      - name: Fuzz the serial parser
+        run: go test -run='^$' -fuzz=FuzzParseLine -fuzztime=30s ./internal/serialio/
+
+  test-windows:
+    name: Test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      # The GUI package needs a C compiler; everything else is pure Go on
+      # Windows, including the WASAPI audio code exercised by these tests.
+      - name: go test
+        shell: bash
+        run: go test -count=1 ./internal/audio/ ./internal/config/ ./internal/engine/ ./internal/logging/ ./internal/mixer/ ./internal/serialio/
+        env:
+          CGO_ENABLED: "0"
+
+  build:
+    name: Build release archives
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cross: "true"
+      - run: scripts/build.sh "ci-${GITHUB_SHA::7}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slidemix-${{ github.sha }}
+          path: dist/
+          retention-days: 14
+
+  # Merge Dependabot PRs once every check above has passed.
+  # Major version bumps are left open for a human to review.
+  dependabot-merge:
+    name: Merge Dependabot PR
+    needs: [lint, vulncheck, test-linux, test-windows, build]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - name: Merge
+        if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        # --auto respects branch protection if "Allow auto-merge" is enabled;
+        # otherwise merge directly (all checks in this workflow passed).
+        run: gh pr merge --auto --squash "$PR_URL" || gh pr merge --squash "$PR_URL"

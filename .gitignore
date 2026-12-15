@@ -1,0 +1,6 @@
+/dist/
+/slidemix
+/slidemix.exe
+*.syso
+*.test
+*.out

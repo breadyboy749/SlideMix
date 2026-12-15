@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SlideMix
+Comment=Control app volumes with physical sliders
+Exec=slidemix
+Icon=slidemix
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=volume;mixer;arduino;slider;

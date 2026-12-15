@@ -1,0 +1,131 @@
+name: Auto release
+
+# Once a day, publish a new patch release when either
+#   * dependencies changed since the last release (e.g. merged Dependabot
+#     security updates), or
+#   * the last release's binaries contain a known vulnerability that is fixed
+#     by rebuilding (e.g. a Go standard-library fix in a newer Go release).
+#
+# Tags pushed with the workflow token do not trigger other workflows, so this
+# workflow calls release.yml directly.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Decide whether to release
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      tag: ${{ steps.decide.outputs.tag }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cross: "true"
+
+      - id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n1)
+          if [ -z "$last" ]; then
+            echo "::notice::No release yet; push the first tag by hand (e.g. v0.1.0)."
+            echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "Last release: $last"
+
+          # Modules compiled into the app (both OSes); dev tools are excluded,
+          # so a tooling-only bump doesn't cause a release.
+          linked() {
+            (cd "$1" && for os in linux windows; do
+              GOOS=$os CGO_ENABLED=1 go list -deps \
+                -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' ./cmd/slidemix
+            done | sort -u)
+          }
+          git worktree add --quiet "$RUNNER_TEMP/last" "$last"
+          reasons=()
+          if ! diff <(linked "$RUNNER_TEMP/last") <(linked .); then
+            reasons+=("dependency updates")
+          fi
+
+          # Scan the published binaries. Exit code 3 means vulnerabilities found.
+          mkdir -p "$RUNNER_TEMP/rel"
+          if gh release download "$last" --dir "$RUNNER_TEMP/rel" --pattern '*.tar.gz' --pattern '*.zip'; then
+            (cd "$RUNNER_TEMP/rel" && tar xzf ./*linux-amd64.tar.gz ./slidemix && unzip -o -q ./*windows-amd64.zip slidemix.exe)
+            vulnerable=false
+            for bin in "$RUNNER_TEMP/rel/slidemix" "$RUNNER_TEMP/rel/slidemix.exe"; do
+              [ -f "$bin" ] || continue
+              rc=0; govulncheck -mode=binary "$bin" || rc=$?
+              if [ "$rc" -eq 3 ]; then vulnerable=true
+              elif [ "$rc" -ne 0 ]; then echo "::error::govulncheck failed on $bin"; exit "$rc"; fi
+            done
+            if [ "$vulnerable" = true ]; then
+              # Only worth releasing if the current source is clean.
+              if govulncheck ./... && GOOS=windows CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc govulncheck ./...; then
+                reasons+=("security fixes for the previous release's binaries")
+              else
+                echo "::warning::$last is vulnerable but no fix is available yet; not releasing."
+              fi
+            fi
+          else
+            echo "::warning::Could not download the assets of $last; skipping the binary scan."
+          fi
+
+          if [ ${#reasons[@]} -eq 0 ]; then
+            echo "Nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+
+          IFS=. read -r major minor patch <<< "${last#v}"
+          next="v${major}.${minor}.$((patch + 1))"
+          reason=$(printf '%s, ' "${reasons[@]}"); reason=${reason%, }
+          echo "Releasing $next: $reason"
+          {
+            echo "release=true"
+            echo "tag=$next"
+            echo "reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+
+  tag:
+    name: Create tag
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+
+  release:
+    name: Release
+    needs: [check, tag]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.check.outputs.tag }}
+      reason: ${{ needs.check.outputs.reason }}
+    secrets:
+      RELEASE_WEBHOOK_URL: ${{ secrets.RELEASE_WEBHOOK_URL }}
