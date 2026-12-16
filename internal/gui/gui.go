@@ -75,10 +75,10 @@ type ui struct {
 	trayConnect *fyne.MenuItem
 	trayMenu    *fyne.Menu
 	lastState   serialio.State
-	smoothRadio *widget.RadioGroup
+	smoothRadio *segmented
 	monitor     *monitorWindow // nil when closed
 
-	banner     *widget.Card // "replug your board" instructions
+	banner     *panel // "replug your board" instructions
 	bannerText *widget.Label
 	waiting    bool // the board is missing and the user was asked to replug it
 	restart    bool // relaunch after quitting
@@ -89,8 +89,9 @@ type ui struct {
 }
 
 type sliderRow struct {
-	label  *widget.Label
-	bar    *widget.ProgressBar
+	badge  *badge
+	meter  *levelMeter
+	pct    *widget.Label
 	entry  *widget.Entry
 	object fyne.CanvasObject
 }
@@ -116,8 +117,8 @@ func Run(opts Options) (relaunch, automatic bool) {
 	u.ctx = ctx
 	u.win = a.NewWindow("SlideMix")
 	u.win.SetIcon(icon)
-	u.win.Resize(fyne.NewSize(580, 720))
-	u.win.SetContent(u.build())
+	u.win.Resize(fyne.NewSize(600, 760))
+	u.win.SetContent(u.build(icon))
 
 	if d, ok := a.(desktop.App); ok {
 		u.tray = d
@@ -174,17 +175,23 @@ func Run(opts Options) (relaunch, automatic bool) {
 
 // ---------------------------------------------------------------- layout
 
-func (u *ui) build() fyne.CanvasObject {
-	title := canvas.NewText("SlideMix", theme.Color(theme.ColorNameForeground))
-	title.TextSize = 24
-	title.TextStyle = fyne.TextStyle{Bold: true}
+func (u *ui) build(icon fyne.Resource) fyne.CanvasObject {
+	logo := canvas.NewImageFromResource(icon)
+	logo.FillMode = canvas.ImageFillContain
+	logo.SetMinSize(fyne.NewSquareSize(30))
+	title := widget.NewLabelWithStyle("SlideMix", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	title.SizeName = theme.SizeNameHeadingText
+	header := container.NewHBox(logo, title)
 
+	// Status strip: a coloured dot, what is happening, and Connect/Disconnect.
 	u.statusDot = canvas.NewCircle(statusColor(serialio.Disconnected))
-	dot := container.NewGridWrap(fyne.NewSize(12, 12), u.statusDot)
-	u.statusText = widget.NewLabel("Not connected")
+	dot := container.NewGridWrap(fyne.NewSquareSize(10), u.statusDot)
+	u.statusText = widget.NewLabelWithStyle("Not connected", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	u.statusText.Truncation = fyne.TextTruncateEllipsis
-	status := container.NewBorder(nil, nil, container.NewCenter(dot), nil, u.statusText)
-	header := container.NewBorder(nil, nil, title, nil, container.NewPadded(status))
+	u.connectBtn = widget.NewButtonWithIcon("Connect", theme.MediaPlayIcon(), u.toggleConnection)
+	u.connectBtn.Importance = widget.HighImportance
+	status := newSurface(colorNameSurface, theme.Padding()*2, container.NewBorder(nil, nil,
+		container.NewHBox(layout.NewSpacer(), container.NewCenter(dot)), u.connectBtn, u.statusText))
 
 	u.bannerText = widget.NewLabel("")
 	u.bannerText.Wrapping = fyne.TextWrapWord
@@ -192,22 +199,25 @@ func (u *ui) build() fyne.CanvasObject {
 		u.eng.Apply(u.cfg.Clone())
 		u.eng.Reconnect()
 	})
-	retry.Importance = widget.HighImportance
-	u.banner = widget.NewCard("", "", container.NewBorder(nil, nil,
-		widget.NewIcon(theme.WarningIcon()), nil,
+	retry.Importance = widget.WarningImportance
+	u.banner = newPanel("", "", container.NewBorder(nil, nil,
+		container.NewVBox(widget.NewIcon(theme.WarningIcon())), nil,
 		container.NewVBox(u.bannerText, container.NewHBox(retry))))
+	u.banner.Tint = color.NRGBA{0xf5, 0x9e, 0x0b, 0x1f}
+	u.banner.Stroke = color.NRGBA{0xf5, 0x9e, 0x0b, 0x80}
 	u.banner.Hide()
 
-	content := container.NewVBox(
+	content := container.New(layout.NewCustomPaddedVBoxLayout(theme.Padding()*3),
 		header,
+		status,
 		u.updateCard(),
 		u.banner,
-		u.connectionCard(),
 		u.slidersCard(),
+		u.connectionCard(),
 		u.optionsCard(),
 		u.footer(),
 	)
-	return container.NewVScroll(container.NewPadded(content))
+	return container.NewVScroll(container.New(layout.NewCustomPaddedLayout(12, 16, 16, 16), content))
 }
 
 func (u *ui) connectionCard() fyne.CanvasObject {
@@ -237,9 +247,6 @@ func (u *ui) connectionCard() fyne.CanvasObject {
 	})
 	u.baudSelect.SetSelected(current)
 
-	u.connectBtn = widget.NewButtonWithIcon("Connect", theme.MediaPlayIcon(), u.toggleConnection)
-	u.connectBtn.Importance = widget.HighImportance
-
 	auto := widget.NewCheck("Connect automatically on start-up and after unplugging", func(b bool) {
 		u.cfg.AutoConnect = b
 		u.changed()
@@ -256,12 +263,12 @@ func (u *ui) connectionCard() fyne.CanvasObject {
 		widget.NewFormItem("Port", container.NewBorder(nil, nil, nil, refresh, u.portEntry)),
 		widget.NewFormItem("Speed", u.baudSelect),
 	)
-	return widget.NewCard("Connection", "The board's serial port and speed (must match the sketch)",
-		container.NewVBox(form, auto, detect, u.connectBtn))
+	return newPanel("Connection", "The board's serial port and speed (must match the sketch)",
+		container.NewVBox(form, auto, detect))
 }
 
 func (u *ui) slidersCard() fyne.CanvasObject {
-	u.sliderBox = container.NewVBox()
+	u.sliderBox = container.New(layout.NewCustomPaddedVBoxLayout(theme.Padding() * 2))
 	u.ensureRows(max(len(u.cfg.Sliders), 1))
 
 	add := widget.NewButtonWithIcon("Add slider", theme.ContentAddIcon(), func() {
@@ -269,7 +276,9 @@ func (u *ui) slidersCard() fyne.CanvasObject {
 			u.ensureRows(len(u.rows) + 1)
 		}
 	})
+	add.Importance = widget.LowImportance
 	remove := widget.NewButtonWithIcon("Remove last", theme.ContentRemoveIcon(), u.removeLastRow)
+	remove.Importance = widget.LowImportance
 	identify := widget.NewButtonWithIcon("Identify sliders", theme.SearchIcon(), u.openMonitor)
 	specials := "master (main output), mic (default microphone), "
 	if runtime.GOOS == "windows" {
@@ -278,15 +287,19 @@ func (u *ui) slidersCard() fyne.CanvasObject {
 	help := widget.NewLabel("Type targets separated by commas, or use Choose. Special targets: " +
 		specials + "@unmapped (every app not on another slider), or a device name.")
 	help.Wrapping = fyne.TextWrapWord
+	help.Importance = widget.LowImportance
 
-	return widget.NewCard("Sliders", "What each physical slider controls",
+	return newPanel("Sliders", "What each physical slider controls",
 		container.NewVBox(u.sliderBox, container.NewHBox(add, remove, layout.NewSpacer(), identify), help))
 }
 
 func (u *ui) newRow(i int) *sliderRow {
-	r := &sliderRow{}
-	r.bar = widget.NewProgressBar()
-	r.bar.TextFormatter = func() string { return fmt.Sprintf("%.0f%%", r.bar.Value*100) }
+	r := &sliderRow{
+		badge: newBadge(strconv.Itoa(i + 1)),
+		meter: newLevelMeter(),
+		pct:   widget.NewLabelWithStyle("0%", fyne.TextAlignTrailing, fyne.TextStyle{Monospace: true}),
+	}
+	r.pct.Importance = widget.LowImportance
 
 	r.entry = widget.NewEntry()
 	r.entry.SetPlaceHolder("e.g. master  or  spotify.exe, chrome.exe")
@@ -298,12 +311,12 @@ func (u *ui) newRow(i int) *sliderRow {
 	}
 
 	choose := widget.NewButtonWithIcon("Choose", theme.ListIcon(), func() { u.chooseTargets(i) })
-	r.label = widget.NewLabelWithStyle(strconv.Itoa(i+1), fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
-	r.label.SizeName = theme.SizeNameSubHeadingText
-	labelBox := container.NewGridWrap(fyne.NewSize(36, r.label.MinSize().Height), r.label)
-
-	barBox := container.NewGridWrap(fyne.NewSize(110, r.bar.MinSize().Height), r.bar)
-	r.object = container.NewBorder(nil, nil, container.NewHBox(labelBox, barBox), choose, r.entry)
+	pctBox := container.NewGridWrap(fyne.NewSize(52, r.pct.MinSize().Height), r.pct)
+	meterRow := container.NewBorder(nil, nil, nil, pctBox, r.meter)
+	body := container.New(layout.NewCustomPaddedVBoxLayout(0),
+		container.NewBorder(nil, nil, nil, choose, r.entry), meterRow)
+	r.object = newSurface(colorNameTile, theme.Padding()*2,
+		container.NewBorder(nil, nil, container.NewPadded(container.NewCenter(r.badge)), nil, body))
 	return r
 }
 
@@ -336,32 +349,30 @@ func (u *ui) optionsCard() fyne.CanvasObject {
 	invert.SetChecked(u.cfg.Invert)
 
 	labels := map[string]string{"Low": config.NoiseLow, "Default": config.NoiseDefault, "High": config.NoiseHigh}
-	noise := widget.NewRadioGroup([]string{"Low", "Default", "High"}, func(s string) {
-		if v, ok := labels[s]; ok {
-			u.cfg.NoiseReduction = v
-			u.changed()
-		}
-	})
-	noise.Horizontal = true
-	noise.Required = true
+	noise := newSegmented([]string{"Low", "Default", "High"}, nil)
 	for label, v := range labels {
 		if v == u.cfg.NoiseReduction {
 			noise.SetSelected(label)
 		}
 	}
-
-	smoothLabels := map[string]string{"Off": config.SmoothOff, "Light": config.SmoothLight, "Strong": config.SmoothStrong}
-	u.smoothRadio = widget.NewRadioGroup([]string{"Off", "Light", "Strong"}, func(s string) {
-		if v, ok := smoothLabels[s]; ok && v != u.cfg.Smoothing {
-			u.cfg.Smoothing = v
+	noise.OnChanged = func(s string) {
+		if v, ok := labels[s]; ok {
+			u.cfg.NoiseReduction = v
 			u.changed()
 		}
-	})
-	u.smoothRadio.Horizontal = true
-	u.smoothRadio.Required = true
+	}
+
+	smoothLabels := map[string]string{"Off": config.SmoothOff, "Light": config.SmoothLight, "Strong": config.SmoothStrong}
+	u.smoothRadio = newSegmented([]string{"Off", "Light", "Strong"}, nil)
 	for label, v := range smoothLabels {
 		if v == u.cfg.Smoothing {
 			u.smoothRadio.SetSelected(label)
+		}
+	}
+	u.smoothRadio.OnChanged = func(s string) {
+		if v, ok := smoothLabels[s]; ok && v != u.cfg.Smoothing {
+			u.cfg.Smoothing = v
+			u.changed()
 		}
 	}
 	smoothHelp := widget.NewLabel("Smoothing steadies shaky or jumpy sliders: it ignores sudden spikes, " +
@@ -369,6 +380,7 @@ func (u *ui) optionsCard() fyne.CanvasObject {
 		"little slower. Noise filter sets how far a slider must move before the volume changes. " +
 		"Use Identify sliders to measure how noisy yours are.")
 	smoothHelp.Wrapping = fyne.TextWrapWord
+	smoothHelp.Importance = widget.LowImportance
 
 	startHidden := widget.NewCheck("Start hidden in the tray", func(b bool) {
 		u.cfg.StartHidden = b
@@ -405,7 +417,7 @@ func (u *ui) optionsCard() fyne.CanvasObject {
 		note.Importance = widget.LowImportance
 		trayBox.Add(note)
 	}
-	return widget.NewCard("Options", "",
+	return newPanel("Options", "",
 		container.NewVBox(invert, form, smoothHelp, trayBox, startHidden, u.updateOptions()))
 }
 
@@ -674,7 +686,11 @@ func (u *ui) showLevels(levels []float32) {
 	}
 	for i, v := range levels {
 		if i < len(u.rows) && v >= 0 {
-			u.rows[i].bar.SetValue(float64(v))
+			r := u.rows[i]
+			r.meter.SetValue(float64(v))
+			if t := fmt.Sprintf("%.0f%%", r.meter.Value()*100); r.pct.Text != t {
+				r.pct.SetText(t)
+			}
 		}
 	}
 }
@@ -685,15 +701,7 @@ func (u *ui) showInputs(in serialio.Inputs) {
 		u.ensureRows(len(in.Inputs))
 	}
 	for i, r := range u.rows {
-		moving := i < len(in.Inputs) && in.Inputs[i].Moving
-		want := widget.MediumImportance
-		if moving {
-			want = widget.HighImportance
-		}
-		if r.label.Importance != want {
-			r.label.Importance = want
-			r.label.Refresh()
-		}
+		r.badge.SetActive(i < len(in.Inputs) && in.Inputs[i].Moving)
 	}
 	if u.monitor != nil {
 		u.monitor.show(in, u.cfg.Smoothing)
@@ -807,21 +815,4 @@ func statusColor(s serialio.State) color.Color {
 	default:
 		return color.NRGBA{0x9c, 0xa3, 0xaf, 0xff} // grey
 	}
-}
-
-// appTheme is Fyne's default theme (light/dark follows the OS) with the
-// accent colour taken from the app icon.
-type appTheme struct{ fyne.Theme }
-
-func (t appTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
-	switch n {
-	case theme.ColorNamePrimary:
-		if v == theme.VariantDark {
-			return color.NRGBA{0x81, 0x8c, 0xf8, 0xff}
-		}
-		return color.NRGBA{0x4f, 0x46, 0xe5, 0xff}
-	case theme.ColorNameFocus:
-		return color.NRGBA{0x4f, 0x46, 0xe5, 0x66}
-	}
-	return t.Theme.Color(n, v)
 }

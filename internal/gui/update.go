@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"net/url"
 	"path/filepath"
 	"runtime"
@@ -27,7 +28,7 @@ const (
 // updater is the GUI side of self-updating. Its fields belong to the UI
 // goroutine except where noted.
 type updater struct {
-	card     *widget.Card
+	card     *panel
 	text     *widget.Label
 	progress *widget.ProgressBar
 	buttons  *fyne.Container
@@ -67,9 +68,11 @@ func (u *ui) updateCard() fyne.CanvasObject {
 		up.card.Hide()
 	})
 	up.buttons = container.NewHBox(install, notes, skip)
-	up.card = widget.NewCard("", "", container.NewBorder(nil, nil,
-		widget.NewIcon(theme.DownloadIcon()), nil,
+	up.card = newPanel("", "", container.NewBorder(nil, nil,
+		container.NewVBox(widget.NewIcon(theme.DownloadIcon())), nil,
 		container.NewVBox(up.text, up.progress, up.buttons)))
+	up.card.Tint = color.NRGBA{0x63, 0x66, 0xf1, 0x1a}
+	up.card.Stroke = color.NRGBA{0x63, 0x66, 0xf1, 0x80}
 	up.card.Hide()
 	return up.card
 }

@@ -30,9 +30,15 @@ in `dialout` (`uucp` on Arch) to read serial ports. Settings/logs:
   (`registry.fedoraproject.org/fedora-toolbox:$(rpm -E %fedora)`), install
   `golang gcc pkgconf-pkg-config mesa-libGL-devel libXcursor-devel
   libXrandr-devel libXinerama-devel libXi-devel libXxf86vm-devel
-  wayland-devel libxkbcommon-devel wayland-protocols-devel` (this Fedora list
-  is a translation of the Ubuntu one and was **not tested**), then
-  `GOTOOLCHAIN=auto go build -o slidemix ./cmd/slidemix`.
+  wayland-devel libxkbcommon-devel wayland-protocols-devel`, then
+  `GOTOOLCHAIN=auto go build -o slidemix ./cmd/slidemix`. This list built and
+  ran the app in the `fedora-box` distrobox (Fedora, Dec 2026); for
+  `check.sh` add `mingw64-gcc`, and for screenshots
+  `xorg-x11-server-Xvfb xdotool ImageMagick`. Fedora's `golang` was 1.26:
+  `GOTOOLCHAIN=auto` fetches 1.27.5 for builds, but govulncheck then fails to
+  load packages ("generic method requires go1.27"); put the downloaded
+  toolchain first on `PATH`
+  (`~/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.linux-amd64/bin`).
 - Audio goes through pipewire-pulse (tested only against PulseAudio).
 - KDE edition has a tray; GNOME edition may not. Autostart: KDE System
   Settings → Autostart, or copy `~/.local/share/applications/slidemix.desktop` (written by `-install`) to `~/.config/autostart/`.

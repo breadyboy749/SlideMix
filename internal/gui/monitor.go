@@ -7,6 +7,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -33,7 +34,7 @@ type monitorWindow struct {
 type monitorRow struct {
 	name   *widget.Label
 	raw    *widget.Label
-	bar    *widget.ProgressBar
+	bar    *levelMeter
 	level  *widget.Label
 	noise  *canvas.Text
 	object fyne.CanvasObject
@@ -62,7 +63,7 @@ func (u *ui) openMonitor() {
 	lineBox := container.NewBorder(nil, nil, widget.NewLabelWithStyle("Last line:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), m.rate, m.line)
 
 	m.waiting = widget.NewLabel("Waiting for data… connect to the board in the main window.")
-	m.rowsBox = container.NewVBox(m.waiting)
+	m.rowsBox = container.New(layout.NewCustomPaddedVBoxLayout(theme.Padding()*2), m.waiting)
 
 	m.advice = widget.NewLabel("")
 	m.advice.Wrapping = fyne.TextWrapWord
@@ -73,11 +74,11 @@ func (u *ui) openMonitor() {
 	})
 	m.fix.Importance = widget.HighImportance
 	m.fix.Hide()
-	adviceCard := widget.NewCard("Steadiness", "", container.NewVBox(m.advice, m.fix))
+	adviceCard := newPanel("Steadiness", "", container.NewVBox(m.advice, container.NewHBox(m.fix)))
 
-	m.win.SetContent(container.NewVScroll(container.NewPadded(container.NewVBox(
-		intro, lineBox, widget.NewSeparator(), m.rowsBox, adviceCard,
-	))))
+	m.win.SetContent(container.NewVScroll(container.New(layout.NewCustomPaddedLayout(12, 16, 16, 16),
+		container.New(layout.NewCustomPaddedVBoxLayout(theme.Padding()*3),
+			intro, newSurface(colorNameSurface, theme.Padding()*2, lineBox), m.rowsBox, adviceCard))))
 	m.win.SetOnClosed(func() { u.monitor = nil })
 	u.monitor = m
 	m.win.Show()
@@ -99,9 +100,7 @@ func (m *monitorWindow) ensureRows(n int) {
 		r := &monitorRow{}
 		r.name = widget.NewLabelWithStyle(fmt.Sprintf("Input %d", len(m.rows)+1), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		r.raw = widget.NewLabelWithStyle("", fyne.TextAlignTrailing, fyne.TextStyle{Monospace: true})
-		r.bar = widget.NewProgressBar()
-		r.bar.Max = serialio.MaxRaw
-		r.bar.TextFormatter = func() string { return "" }
+		r.bar = newLevelMeter()
 		r.level = widget.NewLabel("")
 		r.noise = canvas.NewText("", theme.Color(theme.ColorNameForeground))
 		r.noise.TextSize = theme.TextSize() * 0.9
@@ -110,7 +109,7 @@ func (m *monitorWindow) ensureRows(n int) {
 			container.NewBorder(nil, nil, r.name, r.raw))
 		right := container.NewGridWrap(fyne.NewSize(270, r.name.MinSize().Height),
 			container.NewBorder(nil, nil, r.level, nil, container.NewHBox(widget.NewLabel(""), r.noise)))
-		r.object = container.NewBorder(nil, nil, left, right, r.bar)
+		r.object = newSurface(colorNameTile, theme.Padding(), container.NewBorder(nil, nil, left, right, r.bar))
 		m.rows = append(m.rows, r)
 		m.rowsBox.Add(r.object)
 	}
@@ -140,7 +139,7 @@ func (m *monitorWindow) show(in serialio.Inputs, smoothing string) {
 			r.name.SetText(fmt.Sprintf("Input %d", i+1))
 		}
 		r.raw.SetText(fmt.Sprint(info.Raw))
-		r.bar.SetValue(float64(info.Raw))
+		r.bar.SetValue(float64(info.Raw) / serialio.MaxRaw)
 		if info.Level >= 0 {
 			r.level.SetText(fmt.Sprintf("→ %.0f%%", info.Level*100))
 		}

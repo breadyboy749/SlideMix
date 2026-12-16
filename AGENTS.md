@@ -26,7 +26,7 @@ gotcha list) use the **`slidemix-dev` skill** in `.claude/skills/slidemix-dev/`.
 | Path | Purpose |
 | --- | --- |
 | `cmd/slidemix` | Entry point; relaunches the app after `gui.Run` when asked |
-| `internal/gui` | Fyne window, tray, replug banner, serial monitor window (`monitor.go`) |
+| `internal/gui` | Fyne window, tray, replug banner, serial monitor window (`monitor.go`), theme + custom widgets (`style.go`) |
 | `internal/engine` | Wires serial → filter → mixer; thread-safe API for the GUI |
 | `internal/serialio` | Port open/list, line parsing, smoothing + noise filter, monitor stats, `Runner` (reconnect, watchdog, auto-detect, wedge detection) |
 | `internal/mixer` | Maps slider targets to audio sessions; **all audio calls on one goroutine** |
