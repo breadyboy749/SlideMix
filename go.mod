@@ -3,7 +3,7 @@ module slidemix
 go 1.27.5
 
 require (
-	fyne.io/fyne/v2 v2.8.4
+	fyne.io/fyne/v2 v2.8.5
 	github.com/go-ole/go-ole v1.3.0
 	github.com/jfreymuth/pulse v0.1.3
 	github.com/moutend/go-wca v0.3.0
