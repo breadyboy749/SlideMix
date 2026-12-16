@@ -14,6 +14,23 @@ mixer.Run goroutine (locked OS thread + COM on Windows) -> audio.Backend.Session
 
 ## Packages and key types
 
+- **`update`** (self-update; GUI side in `gui/update.go`)
+  - `Client.Check` → GitHub `releases/latest` (unauthenticated; 60 req/h/IP;
+    404 also = private repo). Only `vX.Y.Z` builds check (`dev`/`ci-…` never).
+  - Checksum: asset `digest` (`sha256:…`, GitHub adds it since 2025-06) else the
+    `<sha>  <name>` line in the release notes; both present must agree; none →
+    refuse.
+  - `Installer.Install`: temp file `.slidemix-update-*` in the program's
+    folder (also the writability test → `ErrNotWritable`), size + SHA-256
+    check, `Verify` = run `<file> -version`, then `swap`: Linux one rename;
+    Windows rename exe→`exe.old`, new→exe, roll back on failure.
+  - `main` records the program path before anything can rename it, runs
+    `CleanupSoon` (30 × 2 s, the old Windows process may still hold `.old`),
+    and relaunches via `restart.RelaunchExe(exe)`.
+  - GUI: check 1 min after start then every 24 h (+ "Check now"); card with
+    Update now / What's new / Skip this version (`skipped_version`);
+    `check_updates` setting (default on).
+
 - **`serialio`**
   - `ParseLine` – strict parser, max 32 values, each 0..1023, max 4 digits; fuzz-tested.
   - `Smoother` – per input: median (window `median`) → EMA (`alpha`) → edge snap

@@ -7,7 +7,7 @@ export DEBIAN_FRONTEND=noninteractive
 $sudo apt-get update -qq
 $sudo apt-get install -y -qq --no-install-recommends \
   gcc pkg-config libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols \
-  gcc-mingw-w64-x86-64 zip \
+  gcc-mingw-w64-x86-64 \
   pulseaudio pulseaudio-utils \
   xvfb xdotool imagemagick python3-xlib shellcheck
 echo "Done. Go: $(go version 2>/dev/null || echo 'not installed - install Go first')"

@@ -33,9 +33,11 @@ gotcha list) use the **`slidemix-dev` skill** in `.claude/skills/slidemix-dev/`.
 | `internal/audio` | `Backend`/`Session` interfaces; WASAPI (`_windows.go`), PulseAudio/PipeWire (`_linux.go`) |
 | `internal/config` | JSON settings: validation, size limits, atomic 0600 saves |
 | `internal/restart` | Relaunch with a limit of 3 automatic restarts / 10 min |
+| `internal/install` | Linux `-install`/`-uninstall`: binary to `~/.local/bin`, embedded icon, generated `.desktop` |
+| `internal/update` | Release check (GitHub API), download + SHA-256 + `-version` self-test, in-place swap (`.old` on Windows), cleanup |
 | `internal/logging` | `slog` to file (rotated at 2 MiB) + stderr |
 | `arduino/slidemix` | Board sketch |
-| `scripts/build.sh` | Release archives for Linux + Windows (cross-compiled with MinGW) |
+| `scripts/build.sh` | One release file per platform: `slidemix-<v>-linux`, `slidemix-<v>-windows.exe` (MinGW cross-compile) |
 | `.github/` | CI, CodeQL, release, auto-release, Dependabot |
 
 ## Commands
@@ -49,7 +51,7 @@ go mod tidy && git diff --exit-code go.mod go.sum
 go vet ./...
 GOOS=windows CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc go vet ./...
 go test -race ./...
-scripts/build.sh v0.0.0-dev                  # both release archives into dist/
+scripts/build.sh v0.0.0-dev                  # both release files into dist/
 ```
 
 staticcheck and govulncheck are `tool` dependencies in `go.mod`. For Windows
@@ -58,7 +60,7 @@ and run the binaries with `GOOS=windows …`; `GOOS=windows go tool X` builds a
 Windows `.exe` that can't run on Linux.
 
 Linux build needs: `gcc pkg-config libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols`
-(Fyne 2.8 builds GLFW with Wayland support), plus `gcc-mingw-w64-x86-64 zip`
+(Fyne 2.8 builds GLFW with Wayland support), plus `gcc-mingw-w64-x86-64`
 for the Windows cross-build.
 
 ## Rules
@@ -73,6 +75,15 @@ for the Windows cross-build.
   test that an older file without the field loads with the default.
 - Pin GitHub Actions to full commit SHAs (with a `# vX.Y.Z` comment); look the
   SHA up, don't invent it.
+- Releases ship exactly one file per platform; anything else the user needs
+  must be embedded in the binary (see `internal/install`).
+- CI and CodeQL run only for changes under the `paths` lists in their
+  workflows. A new top-level app directory must be added there.
+- **Updates replace the running file in place** (path recorded at start in
+  `main`, never `os.Executable()` after a swap) and only after the user
+  clicks Update. `update.AssetName` must match `scripts/build.sh` (a test
+  checks), and `-version` must keep printing exactly `slidemix <tag>` before
+  any GUI/config work – the updater runs the new file with it.
 - Commit only when asked. Don't put model names in commits/PRs.
 - Add tests with every behaviour change; the serial/mixer/engine packages are
   designed to be tested with fakes (see existing `_test.go` files).
@@ -92,5 +103,8 @@ for the Windows cross-build.
 
 Windows at runtime (only cross-compiled and unit-tested), real hardware,
 PipeWire (tested against PulseAudio), desktop notifications appearing, the GUI
-glue for automatic restart on a wedged driver, and the GitHub workflows
-themselves (they had not run on GitHub yet).
+glue for automatic restart on a wedged driver, the GitHub workflows
+themselves (they had not run on GitHub yet), and self-update against the real
+GitHub API and on Windows (the `.exe` rename swap, antivirus/SmartScreen
+reactions). The Linux self-update was tested end to end against a fake
+api.github.com, see the skill's testing reference.

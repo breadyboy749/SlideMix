@@ -1,15 +1,16 @@
 # Installing, running and publishing
 
 ## Windows
-Unzip `slidemix-<version>-windows-amd64.zip`, run `slidemix.exe`. It is not
+Download `slidemix-<version>-windows.exe` and run it. It is not
 code-signed, so SmartScreen warns on first run (More info → Run anyway).
 Settings/logs: `%AppData%\SlideMix`.
 
 ## Linux (general)
 ```bash
-mkdir slidemix && tar xzf slidemix-*-linux-amd64.tar.gz -C slidemix && ./slidemix/install.sh
+chmod +x slidemix-*-linux && ./slidemix-*-linux -install
 ```
-Installs to `~/.local/bin`, an app-menu entry and an icon. The user must be
+Installs to `~/.local/bin` (or `$XDG_BIN_HOME`), an app-menu entry with
+absolute `Exec`/`Icon` paths and the embedded icon; `-uninstall` reverses it. The user must be
 in `dialout` (`uucp` on Arch) to read serial ports. Settings/logs:
 `~/.config/slidemix`. `slidemix -verbose` for debug logs, `-version`.
 
@@ -23,8 +24,8 @@ in `dialout` (`uucp` on Arch) to read serial ports. Settings/logs:
   sudo usermod -aG dialout "$USER"
   ```
   Reboot, then check `groups`. No `ujust` recipe for this was found.
-  (`packaging/linux/install.sh` still prints only the plain `usermod` hint –
-  an open improvement: detect `/run/ostree-booted` and print these steps.)
+  `slidemix -install` detects `/run/ostree-booted` and prints the extra
+  `/usr/lib/group` → `/etc/group` step (not tried on a real Bazzite install).
 - Building on Bazzite: use distrobox with a Fedora toolbox matching the host
   (`registry.fedoraproject.org/fedora-toolbox:$(rpm -E %fedora)`), install
   `golang gcc pkgconf-pkg-config mesa-libGL-devel libXcursor-devel
@@ -34,7 +35,7 @@ in `dialout` (`uucp` on Arch) to read serial ports. Settings/logs:
   `GOTOOLCHAIN=auto go build -o slidemix ./cmd/slidemix`.
 - Audio goes through pipewire-pulse (tested only against PulseAudio).
 - KDE edition has a tray; GNOME edition may not. Autostart: KDE System
-  Settings → Autostart, or copy the `.desktop` file to `~/.config/autostart/`.
+  Settings → Autostart, or copy `~/.local/share/applications/slidemix.desktop` (written by `-install`) to `~/.config/autostart/`.
 
 ## Pushing to GitHub
 1. Create an **empty** repo on GitHub (no README/license/.gitignore).
