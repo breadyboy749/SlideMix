@@ -3,7 +3,21 @@ name: CI
 on:
   push:
     branches: [main]
+    paths: &app-paths
+      # Only changes that can alter the app (or how it is built and tested)
+      # run CI. README, docs, the Arduino sketch, agent files and the other
+      # workflows don't.
+      - "cmd/**"
+      - "internal/**"
+      - "assets/**"
+      - "winres/**"
+      - "go.mod"
+      - "go.sum"
+      - "scripts/build.sh"
+      - ".github/actions/**"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths: *app-paths
   workflow_dispatch:
 
 permissions:
@@ -110,12 +124,15 @@ jobs:
       # Windows, including the WASAPI audio code exercised by these tests.
       - name: go test
         shell: bash
-        run: go test -count=1 ./internal/audio/ ./internal/config/ ./internal/engine/ ./internal/logging/ ./internal/mixer/ ./internal/restart/ ./internal/serialio/
+        run: go test -count=1 ./internal/audio/ ./internal/config/ ./internal/install/ ./internal/engine/ ./internal/logging/ ./internal/mixer/ ./internal/restart/ ./internal/serialio/
         env:
           CGO_ENABLED: "0"
 
+  # Test builds, downloadable from the run's summary page as plain files
+  # (archive: false), e.g. slidemix-ci-1a2b3c4-linux. Releases are made only
+  # from tags (release.yml).
   build:
-    name: Build release archives
+    name: Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,10 +142,19 @@ jobs:
         with:
           cross: "true"
       - run: scripts/build.sh "ci-${GITHUB_SHA::7}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload Linux build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: slidemix-${{ github.sha }}
-          path: dist/
+          path: dist/slidemix-*-linux
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Windows build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/slidemix-*-windows.exe
+          archive: false
+          if-no-files-found: error
           retention-days: 14
 
   # Merge Dependabot PRs once every check above has passed.

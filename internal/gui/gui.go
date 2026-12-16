@@ -49,9 +49,12 @@ type Options struct {
 	ConfigDir  string
 	// LoadError is shown to the user once if the config file was unreadable.
 	LoadError error
+	// Executable is the program file updates replace ("" disables updates).
+	Executable string
 }
 
 type ui struct {
+	ctx  context.Context // cancelled when the app stops
 	opts Options
 	log  *slog.Logger
 	eng  *engine.Engine
@@ -81,6 +84,8 @@ type ui struct {
 	restart    bool // relaunch after quitting
 	// restartAutomatic marks a restart SlideMix decided on (rate-limited).
 	restartAutomatic bool
+
+	upd updater
 }
 
 type sliderRow struct {
@@ -107,6 +112,8 @@ func Run(opts Options) (relaunch, automatic bool) {
 		cfg:   opts.Engine.Config(),
 		saves: make(chan config.Config, 1),
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	u.ctx = ctx
 	u.win = a.NewWindow("SlideMix")
 	u.win.SetIcon(icon)
 	u.win.Resize(fyne.NewSize(580, 720))
@@ -124,7 +131,6 @@ func Run(opts Options) (relaunch, automatic bool) {
 		u.app.Quit()
 	})
 
-	ctx, cancel := context.WithCancel(context.Background())
 	saverDone := make(chan struct{})
 	go func() { u.saver(ctx); close(saverDone) }()
 
@@ -146,6 +152,7 @@ func Run(opts Options) (relaunch, automatic bool) {
 
 	a.Lifecycle().SetOnStarted(func() {
 		u.eng.Start(ctx)
+		go u.updateLoop(ctx)
 		if opts.LoadError != nil {
 			dialog.ShowError(fmt.Errorf("your settings file could not be read, so defaults are in use.\n"+
 				"The old file was kept next to it with a .bad suffix.\n\n%w", opts.LoadError), u.win)
@@ -193,6 +200,7 @@ func (u *ui) build() fyne.CanvasObject {
 
 	content := container.NewVBox(
 		header,
+		u.updateCard(),
 		u.banner,
 		u.connectionCard(),
 		u.slidersCard(),
@@ -398,7 +406,7 @@ func (u *ui) optionsCard() fyne.CanvasObject {
 		trayBox.Add(note)
 	}
 	return widget.NewCard("Options", "",
-		container.NewVBox(invert, form, smoothHelp, trayBox, startHidden))
+		container.NewVBox(invert, form, smoothHelp, trayBox, startHidden, u.updateOptions()))
 }
 
 func (u *ui) footer() fyne.CanvasObject {

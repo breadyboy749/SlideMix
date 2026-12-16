@@ -27,24 +27,35 @@ unchanged.
   the board and reconnects the moment you do. See *If the board disconnects*.
 - Noise filter for jittery potentiometers, and an invert option.
 - Settings are saved automatically.
+- **Updates itself** when you say so: once a day it checks for a new release
+  and offers it in the window and as a notification. See *Updates*.
 
 ## Install
 
-Download the latest archive from the [Releases](../../releases) page and check
-it against `SHA256SUMS` if you like.
+Each release on the [Releases](../../releases) page has one file per
+platform; download only the one for your system. (The "Source code" links
+that GitHub adds to every release are not needed to run SlideMix.) The
+release notes list SHA-256 checksums if you want to verify the download.
 
-**Windows 10/11:** unzip `slidemix-<version>-windows-amd64.zip` anywhere and run
-`slidemix.exe`. Windows may show a SmartScreen warning because the binary is not
-code-signed; choose *More info → Run anyway*.
+**Windows 10/11 (x86-64):** download `slidemix-<version>-windows.exe`, put it
+anywhere and run it. Windows may show a SmartScreen warning because the program
+is not code-signed; choose *More info → Run anyway*.
 
-**Linux (x86-64, PulseAudio or PipeWire):**
+**Linux (x86-64, PulseAudio or PipeWire):** download `slidemix-<version>-linux`,
+then:
 
 ```bash
-mkdir slidemix && tar xzf slidemix-*-linux-amd64.tar.gz -C slidemix && ./slidemix/install.sh
+chmod +x slidemix-*-linux && ./slidemix-*-linux -install
 ```
 
+This copies the program to `~/.local/bin/slidemix` and adds SlideMix to your
+app menu (no root needed); afterwards the downloaded file can be deleted. To
+update, do the same with the newer file. `slidemix -uninstall` removes it
+again (your settings are kept). You can also just run the downloaded file
+without installing it.
+
 Your user needs access to serial ports. On most distributions that means the
-`dialout` group (`uucp` on Arch); `install.sh` tells you if you're missing it:
+`dialout` group (`uucp` on Arch); `-install` tells you if you're missing it:
 
 ```bash
 sudo usermod -aG dialout "$USER"   # then log out and back in
@@ -52,6 +63,33 @@ sudo usermod -aG dialout "$USER"   # then log out and back in
 
 The Linux build needs glibc and the usual desktop graphics libraries (OpenGL,
 X11 or XWayland), which every mainstream desktop distribution ships.
+
+### Updates
+
+Once a day (and when you click *Check now* under Options) SlideMix asks
+GitHub whether a newer release exists. That request contains nothing but your
+IP address and SlideMix's version; switch *Check for updates once a day* off
+to stop it. Nothing is installed until you click **Update now**. Then
+SlideMix:
+
+1. downloads only the file for your system,
+2. checks it against the SHA-256 checksum GitHub publishes for it, and makes
+   sure it starts and reports the new version,
+3. puts it **in place of the running program** (same file, same place, so
+   shortcuts, the app-menu entry and autostart keep working) and restarts.
+
+There is never a second copy: on Linux the file is replaced directly; on
+Windows the old program is renamed to `….exe.old` while it is still running
+and deleted the next time SlideMix starts. If anything fails, the old version
+stays as it was. If SlideMix's folder isn't writable (for example
+`Program Files`), it tells you and opens the download page instead.
+
+On Windows the file keeps the name you downloaded it with, so
+`slidemix-v1.2.3-windows.exe` may contain a newer version after an update;
+the version is shown at the bottom of the window. Renaming it to
+`slidemix.exe` once avoids the confusion.
+
+Development builds (`go run`, CI test builds) never update themselves.
 
 ## Hardware
 
@@ -142,8 +180,8 @@ Then:
 go run ./cmd/slidemix
 ```
 
-To produce release archives for both platforms from Linux (needs
-`gcc-mingw-w64-x86-64` and `zip` in addition):
+To produce the release files for both platforms from Linux (needs
+`gcc-mingw-w64-x86-64` in addition):
 
 ```bash
 scripts/build.sh v1.2.3
@@ -174,6 +212,8 @@ go test -race ./...
 | `internal/audio` | WASAPI (Windows) and PulseAudio/PipeWire (Linux) backends |
 | `internal/config` | JSON settings with validation and atomic saves |
 | `internal/restart` | Relaunching SlideMix, with a limit on automatic restarts |
+| `internal/install` | `-install` / `-uninstall` on Linux (program, icon, app-menu entry) |
+| `internal/update` | Finding newer releases and replacing the program in place |
 | `arduino/` | Board sketch |
 | `scripts/build.sh` | Release build for both platforms |
 
@@ -181,9 +221,9 @@ go test -race ./...
 
 | Workflow | What it does |
 | --- | --- |
-| `ci.yml` | On every push/PR: formatting, `go vet`, staticcheck, `go mod tidy` check, govulncheck (Linux and Windows code), tests on Linux (with a real PulseAudio server) and Windows, and a build of both release archives. Dependabot PRs that pass are merged automatically (major version bumps are left for review). |
-| `codeql.yml` | GitHub CodeQL security analysis on pushes, PRs and weekly. |
-| `release.yml` | On a `v*` tag (or when called by `auto-release.yml`): tests, vulnerability scan, builds, publishes a GitHub Release with both archives and `SHA256SUMS`, then posts to your webhook. |
+| `ci.yml` | On pushes to `main` and PRs that change app code (`cmd/`, `internal/`, `assets/`, `winres/`, `go.mod`/`go.sum`, `scripts/build.sh`, or the CI setup itself; README and other repository files don't trigger it): formatting, `go vet`, staticcheck, `go mod tidy` check, govulncheck (Linux and Windows code), tests on Linux (with a real PulseAudio server) and Windows, and a test build of both platforms, downloadable as plain files from the run's summary page for 14 days. Dependabot PRs that pass are merged automatically (major version bumps are left for review). |
+| `codeql.yml` | GitHub CodeQL security analysis on Go code changes (same paths as CI) and weekly. |
+| `release.yml` | On a `v*` tag (or when called by `auto-release.yml`): tests, vulnerability scan, builds, publishes a GitHub Release with exactly two downloads, `slidemix-<tag>-linux` and `slidemix-<tag>-windows.exe` (checksums in the notes), then posts to your webhook. |
 | `auto-release.yml` | Daily: if dependencies changed since the last release, or the last release's binaries contain a known vulnerability that a rebuild fixes (for example a Go standard-library fix), it tags the next patch version and runs the release. |
 | `dependabot.yml` | Daily Go module updates and weekly GitHub Actions updates. |
 

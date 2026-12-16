@@ -3,7 +3,20 @@ name: CodeQL
 on:
   push:
     branches: [main]
+    paths: &app-paths
+      # Only Go code changes need a new analysis; the weekly run covers
+      # newly published queries.
+      - "cmd/**"
+      - "internal/**"
+      - "assets/**"
+      - "winres/**"
+      - "go.mod"
+      - "go.sum"
+      - "scripts/build.sh"
+      - ".github/actions/**"
+      - ".github/workflows/codeql.yml"
   pull_request:
+    paths: *app-paths
   schedule:
     - cron: "41 3 * * 1"
 

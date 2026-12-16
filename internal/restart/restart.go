@@ -38,6 +38,13 @@ func Relaunch(automatic bool) error {
 	if err != nil {
 		return fmt.Errorf("find own executable: %w", err)
 	}
+	return RelaunchExe(exe, automatic)
+}
+
+// RelaunchExe is Relaunch with the program file given, for when the file
+// was replaced by an update: what the OS reports as the running program may
+// then be the old, renamed file.
+func RelaunchExe(exe string, automatic bool) error {
 	history := recent(History(), time.Now())
 	if automatic {
 		history = append(history, time.Now())
