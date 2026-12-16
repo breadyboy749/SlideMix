@@ -84,3 +84,30 @@ restore permissions afterwards.
   to `0.62` – this caused a false alarm once).
 - List what is untested: Windows runtime, real board, PipeWire, notifications,
   wedge auto-restart end to end.
+
+## Self-update against a fake GitHub (container only)
+
+Tested once end to end in `ubuntu:24.04` under podman (not on the host – it
+edits `/etc/hosts`):
+1. Build two copies with `-ldflags "-X slidemix/internal/version.Version=v1.2.3"`
+   and `…v1.2.4`.
+2. Self-signed cert for `api.github.com` (`openssl req -x509 … -addext
+   subjectAltName=DNS:api.github.com`), appended to the system bundle and
+   passed with `SSL_CERT_FILE` (Go honours it on Linux);
+   `echo "127.0.0.1 api.github.com" >> /etc/hosts`.
+3. A ~40-line Go server on :443 serving `/repos/breadyboy749/SlideMix/releases/latest`
+   (tag, `html_url`, one asset with `browser_download_url`, `size`,
+   `digest: sha256:…`) and the download path.
+4. `old -install`, start `~/.local/bin/slidemix` under Xvfb with `dbus-launch`;
+   the card appears after `firstUpdateCheck` (1 min). Click *Update now*
+   (xdotool, window coords ~100,186), then check the log
+   (`update installed; restarting` → `starting version=v1.2.4`), that only one
+   file is in `~/.local/bin` and `-version` reports v1.2.4.
+- Screenshots of the lower Options card need a taller Xvfb screen
+  (`-screen 0 1400x1900x24`, `xdotool windowsize`); scrolling didn't reach it.
+- `pkill -f slidemix` inside `bash -c '…slidemix…'` kills the shell itself; use
+  `pkill -x slidemix`.
+- An e2e Go test using the real `dist/` builds (copied into `internal/update`
+  temporarily, since `internal/` can't be imported from outside) also checked
+  that a Windows `.exe` served as the Linux file is refused by the `-version`
+  self-test (`exec format error`) and nothing changes.

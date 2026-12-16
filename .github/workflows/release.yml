@@ -97,14 +97,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           REASON: ${{ inputs.reason }}
+        # Only the two program files are attached. GitHub adds its own
+        # "Source code" links to every release; they can't be turned off.
+        # Checksums go into the notes instead of a separate file.
         run: |
+          set -euo pipefail
+          files=(dist/slidemix-"$TAG"-linux dist/slidemix-"$TAG"-windows.exe)
+          for f in "${files[@]}"; do [ -f "$f" ] || { echo "::error::$f was not built"; exit 1; }; done
           notes=""
-          [ -n "$REASON" ] && notes="**Automatic release:** ${REASON}"
+          [ -n "$REASON" ] && notes="**Automatic release:** ${REASON}"$'\n\n'
+          notes+="**Downloads:** \`slidemix-${TAG}-windows.exe\` for Windows 10/11 (x86-64), \`slidemix-${TAG}-linux\` for Linux (x86-64; run it with \`-install\` to add it to your app menu)."$'\n\n'
+          notes+="SHA-256 checksums:"$'\n```\n'"$(cat dist/SHA256SUMS)"$'\n```'
           if gh release view "$TAG" >/dev/null 2>&1; then
             # re-run for an existing release: replace its files
-            gh release upload "$TAG" dist/* --clobber
+            gh release upload "$TAG" "${files[@]}" --clobber
           else
-            gh release create "$TAG" dist/* --verify-tag --title "SlideMix $TAG" \
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "SlideMix $TAG" \
               --generate-notes --notes "$notes"
           fi
           echo "url=$(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_OUTPUT"

@@ -27,6 +27,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	in.NoiseReduction = NoiseHigh
 	in.Smoothing = SmoothStrong
 	in.Sliders = [][]string{{"master", " Master ", ""}, {"spotify.exe", "chrome.exe"}}
+	in.CheckUpdates = false
+	in.SkippedVersion = " v1.2.4 "
 
 	if err := Save(path, in); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -37,6 +39,9 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 	if out.Port != "COM7" || out.Baud != 115200 || !out.Invert || out.NoiseReduction != NoiseHigh || out.Smoothing != SmoothStrong {
 		t.Fatalf("fields not preserved: %+v", out)
+	}
+	if out.CheckUpdates || out.SkippedVersion != "v1.2.4" {
+		t.Fatalf("update settings not preserved: %v %q", out.CheckUpdates, out.SkippedVersion)
 	}
 	if got := strings.Join(out.Sliders[0], ","); got != "master" {
 		t.Fatalf("slider 0 not cleaned: %q", got)
@@ -62,6 +67,7 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		"bad baud":   `{"baud": 1}`,
 		"bad noise":  `{"baud": 9600, "noise_reduction": "extreme"}`,
 		"bad smooth": `{"baud": 9600, "smoothing": "max"}`,
+		"long skip":  `{"baud": 9600, "skipped_version": "` + strings.Repeat("v", maxVersionLength+1) + `"}`,
 		"too many":   `{"baud": 9600, "sliders": [` + strings.Repeat(`[],`, MaxSliders) + `[]]}`,
 	}
 	for name, body := range cases {
@@ -122,5 +128,22 @@ func TestOlderFileWithoutSmoothingGetsDefault(t *testing.T) {
 	}
 	if !cfg.AutoDetect {
 		t.Fatal("auto_detect should default to on for older files")
+	}
+}
+
+func TestOlderFileWithoutUpdateSettingsGetsDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(path, []byte(`{"port":"COM3","baud":9600,"smoothing":"light"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.CheckUpdates {
+		t.Fatal("check_updates should default to on for older files")
+	}
+	if cfg.SkippedVersion != "" {
+		t.Fatalf("skipped_version = %q", cfg.SkippedVersion)
 	}
 }

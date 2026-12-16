@@ -23,7 +23,7 @@ runs:
       run: |
         sudo apt-get update -qq
         sudo apt-get install -y -qq --no-install-recommends \
-          gcc pkg-config libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols zip
+          gcc pkg-config libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
         if [ "$CROSS" = "true" ]; then
           sudo apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64
         fi

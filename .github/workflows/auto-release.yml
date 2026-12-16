@@ -67,10 +67,10 @@ jobs:
 
           # Scan the published binaries. Exit code 3 means vulnerabilities found.
           mkdir -p "$RUNNER_TEMP/rel"
-          if gh release download "$last" --dir "$RUNNER_TEMP/rel" --pattern '*.tar.gz' --pattern '*.zip'; then
-            (cd "$RUNNER_TEMP/rel" && tar xzf ./*linux-amd64.tar.gz ./slidemix && unzip -o -q ./*windows-amd64.zip slidemix.exe)
+          if gh release download "$last" --dir "$RUNNER_TEMP/rel" \
+              --pattern "slidemix-$last-linux" --pattern "slidemix-$last-windows.exe"; then
             vulnerable=false
-            for bin in "$RUNNER_TEMP/rel/slidemix" "$RUNNER_TEMP/rel/slidemix.exe"; do
+            for bin in "$RUNNER_TEMP/rel/slidemix-$last-linux" "$RUNNER_TEMP/rel/slidemix-$last-windows.exe"; do
               [ -f "$bin" ] || continue
               rc=0; govulncheck -mode=binary "$bin" || rc=$?
               if [ "$rc" -eq 3 ]; then vulnerable=true

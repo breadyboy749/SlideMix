@@ -40,6 +40,7 @@ const (
 	maxFileSize         = 1 << 20 // 1 MiB
 	MinBaud             = 300
 	MaxBaud             = 4_000_000
+	maxVersionLength    = 64
 )
 
 // CommonBaudRates are offered in the GUI. Any value between MinBaud and
@@ -69,6 +70,11 @@ type Config struct {
 	CloseToTray bool `json:"close_to_tray"`
 	// StartHidden starts with only the tray icon visible (needs CloseToTray).
 	StartHidden bool `json:"start_hidden"`
+	// CheckUpdates asks GitHub once a day whether a newer release exists.
+	// Updates are only installed when the user clicks Update.
+	CheckUpdates bool `json:"check_updates"`
+	// SkippedVersion is a release the user chose not to be reminded of.
+	SkippedVersion string `json:"skipped_version"`
 }
 
 // Default returns the settings used on first run.
@@ -88,7 +94,8 @@ func Default() Config {
 		Sliders:        defaultSliders(),
 		// Many Linux desktops (e.g. stock GNOME) have no tray area, and a
 		// hidden window would then be unreachable, so this is Windows-only by default.
-		CloseToTray: runtime.GOOS == "windows",
+		CloseToTray:  runtime.GOOS == "windows",
+		CheckUpdates: true,
 	}
 }
 
@@ -117,6 +124,9 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("smoothing must be %q, %q or %q", SmoothOff, SmoothLight, SmoothStrong)
 	}
+	if len(c.SkippedVersion) > maxVersionLength {
+		return errors.New("skipped_version is too long")
+	}
 	if len(c.Sliders) > MaxSliders {
 		return fmt.Errorf("at most %d sliders are supported", MaxSliders)
 	}
@@ -136,6 +146,7 @@ func (c *Config) Validate() error {
 // Normalize trims whitespace and drops empty or duplicate targets.
 func (c *Config) Normalize() {
 	c.Port = strings.TrimSpace(c.Port)
+	c.SkippedVersion = strings.TrimSpace(c.SkippedVersion)
 	for i, targets := range c.Sliders {
 		c.Sliders[i] = CleanTargets(targets)
 	}
