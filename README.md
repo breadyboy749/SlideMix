@@ -107,7 +107,7 @@ The board sends one line per reading, values 0–1023 separated by `|`:
 ## Using it
 
 1. Plug in the board, pick its port (e.g. `COM3`, `/dev/ttyUSB0`, `/dev/ttyACM0`)
-   and click **Connect**.
+   under **Connection**, then click **Connect** at the top of the window.
 2. Move a slider: its meter in the **Sliders** section follows it. New rows
    appear automatically for every slider the board reports.
 3. Type what each slider controls, or click **Choose** to pick from the apps

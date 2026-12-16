@@ -60,6 +60,10 @@ stops the app. Then look at the PNG. For interaction keep the app running
 yourself and use `xdotool` (`search --name "^SlideMix$"`, `windowsize`,
 `mousemove X Y click 1`, `click 5` to scroll).
 
+- On a Wayland desktop (e.g. Bazzite) run it with `WAYLAND_DISPLAY` and
+  `XDG_SESSION_TYPE` unset: Fyne 2.8 prefers Wayland, so the window otherwise
+  opens on the real desktop and the script reports "window not found".
+- Light theme: `FYNE_THEME=light` (or `dark`).
 - There is no window manager in Xvfb: `xdotool windowclose` *destroys* the
   window (X error, exit 1) instead of a normal close. To test the close
   button send `WM_DELETE_WINDOW` with python3-xlib (a ClientMessage with

@@ -44,8 +44,20 @@
   note once made the Options card 612 px wide and clipped the window.
 - Adding rows to a container inside a scroll after first layout can overlap
   later content; call `win.Content().Refresh()`.
-- `RadioGroup.SetSelected` fires `OnChanged`; guard against saving unchanged
-  values.
+- `segmented.SetSelected` (Smoothing/Noise filter) fires `OnChanged`, like
+  `RadioGroup` did; set `OnChanged` *after* selecting the saved value, and
+  guard against saving unchanged values.
+- The look lives in `internal/gui/style.go`: `appTheme` (palette, radii, extra
+  colour names `colorNameSurface`/`colorNameTile`) and small custom widgets
+  (`surface`, `panel`, `levelMeter`, `badge`, `segmented`). Custom widgets read
+  theme colours in their renderer's `Refresh`, so light/dark switches apply;
+  don't bake `theme.Color(...)` into plain canvas objects at build time.
+- A type that embeds another widget (as `panel`/`segmented` embed `surface`)
+  must embed it **by value** and call `ExtendBaseWidget` with *itself*;
+  otherwise Fyne keys the renderer cache on two different objects.
+- Label `LowImportance` text uses `ColorNameDisabled`, and unchecked check
+  boxes use `ColorNameInputBorder`; both are overridden in `appTheme` to stay
+  readable. Keep that in mind when changing them.
 - Some glyphs (e.g. `◀`) render as colour emoji; `←`/`→` render as text.
 - `desktop.App` exists even when no tray host is running (GNOME).
 
